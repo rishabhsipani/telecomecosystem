@@ -6,6 +6,8 @@ import NavigationControls from "./NavigationControls";
 import ZoomControls from "./ZoomControls";
 import ExploreDock from "./ExploreDock";
 import ExploreMenu from "./ExploreMenu";
+import VolumetricCloudOverlay from "./VolumetricCloudOverlay";
+import ComponentDetailView from "./ComponentDetailView";
 import { hotspots } from "../data/hotspots";
 
 // Constants
@@ -33,12 +35,20 @@ export default function EcosystemViewer({ introComplete = true }) {
 
   // React state for rendering
   const [selectedId, setSelectedId] = useState(null);
+  const [detailHotspot, setDetailHotspot] = useState(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [worldScale, setWorldScale] = useState(1);
   const [isLoaded, setIsLoaded] = useState(false);
   const [cardPos, setCardPos] = useState({ left: 40, top: 40 });
 
   const cardElementRef = useRef(null);
+  const detailViewRef = useRef(null);
+  const zoomTunnelRef = useRef(null);
+  const blurFilterRef = useRef(null);
+  const redShiftRef = useRef(null);
+  const blueShiftRef = useRef(null);
+  const isZoomTransitioningRef = useRef(false);
+  const zoomFocalRef = useRef({ hsX: 0, hsY: 0 });
   const selectedHotspot = selectedId
     ? hotspots.find((h) => h.id === selectedId)
     : null;
@@ -91,8 +101,8 @@ export default function EcosystemViewer({ introComplete = true }) {
     const hsScreenX = t.x + (hotspot.x / 100) * wSize.width * t.scale;
     const hsScreenY = t.y + (hotspot.y / 100) * wSize.height * t.scale;
 
-    const cardW = 300;
-    const cardH = 430;
+    const cardW = 332;
+    const cardH = 490;
     const gap = 24;
 
     // Horizontal placement: right or left of hotspot
@@ -555,8 +565,273 @@ export default function EcosystemViewer({ introComplete = true }) {
 
   // Double-click to reset
   const handleDoubleClick = useCallback(() => {
+    if (isZoomTransitioningRef.current || detailHotspot) return;
     handleReset();
-  }, [handleReset]);
+  }, [handleReset, detailHotspot]);
+
+  // ── Cinematic Camera Push-In / Zoom-Through to Detail View ──
+  const handleExploreComponent = useCallback((hotspot) => {
+    const vp = viewportRef.current;
+    if (!vp || !hotspot || isZoomTransitioningRef.current) return;
+
+    isZoomTransitioningRef.current = true;
+    const isMobile =
+      typeof window !== "undefined" && window.innerWidth < 768;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ??
+        false);
+
+    const t = transformRef.current;
+    const wSize = worldSizeRef.current;
+    const hsX = t.x + (hotspot.x / 100) * wSize.width * t.scale;
+    const hsY = t.y + (hotspot.y / 100) * wSize.height * t.scale;
+    zoomFocalRef.current = { hsX, hsY };
+
+    if (prefersReducedMotion) {
+      setDetailHotspot(hotspot);
+      isZoomTransitioningRef.current = false;
+      return;
+    }
+
+    vp.style.transformOrigin = `${hsX.toFixed(1)}px ${hsY.toFixed(1)}px`;
+    if (zoomTunnelRef.current) {
+      zoomTunnelRef.current.style.setProperty("--tunnel-x", `${hsX.toFixed(1)}px`);
+      zoomTunnelRef.current.style.setProperty("--tunnel-y", `${hsY.toFixed(1)}px`);
+    }
+
+    const controlEls = document.querySelectorAll(
+      ".nav-controls, .zoom-controls, .explore-floating-dock"
+    );
+    const targetScale = isMobile ? 2.2 : 3.4;
+    const fxState = { intensity: 0 };
+
+    const tl = gsap.timeline({
+      onComplete: () => {
+        vp.style.filter = "";
+        isZoomTransitioningRef.current = false;
+      },
+    });
+
+    if (cardElementRef.current) {
+      tl.to(
+        cardElementRef.current,
+        { opacity: 0, scale: 0.92, duration: 0.22, ease: "power2.in" },
+        0
+      );
+    }
+
+    tl.to(
+      controlEls,
+      { opacity: 0, duration: 0.22, ease: "power2.in" },
+      0
+    );
+
+    tl.to(
+      vp,
+      {
+        scale: targetScale,
+        duration: isMobile ? 0.85 : 1.08,
+        ease: "power3.inOut",
+      },
+      0.04
+    );
+
+    if (zoomTunnelRef.current) {
+      tl.fromTo(
+        zoomTunnelRef.current,
+        { opacity: 0 },
+        { opacity: isMobile ? 0.45 : 0.8, duration: 0.45, ease: "power2.in" },
+        0.18
+      );
+      tl.to(
+        zoomTunnelRef.current,
+        { opacity: 0, duration: 0.36, ease: "power2.out" },
+        0.66
+      );
+    }
+
+    // Radial motion blur + RGB chromatic aberration during peak velocity (desktop)
+    tl.to(
+      fxState,
+      {
+        intensity: 1,
+        duration: 0.42,
+        ease: "power2.in",
+        onUpdate: () => {
+          const v = fxState.intensity;
+          if (isMobile) {
+            vp.style.filter = v > 0.05 ? `blur(${(v * 2.5).toFixed(1)}px)` : "";
+          } else {
+            blurFilterRef.current?.setAttribute("stdDeviation", (v * 3.2).toFixed(2));
+            redShiftRef.current?.setAttribute("dx", (v * 5.5).toFixed(2));
+            blueShiftRef.current?.setAttribute("dx", (-v * 5.5).toFixed(2));
+            vp.style.filter = v > 0.03 ? "url(#zoom-cinema-fx)" : "";
+          }
+        },
+      },
+      0.16
+    );
+
+    tl.to(
+      fxState,
+      {
+        intensity: 0,
+        duration: 0.38,
+        ease: "power2.out",
+        onUpdate: () => {
+          const v = fxState.intensity;
+          if (isMobile) {
+            vp.style.filter = v > 0.05 ? `blur(${(v * 2.5).toFixed(1)}px)` : "";
+          } else {
+            blurFilterRef.current?.setAttribute("stdDeviation", (v * 3.2).toFixed(2));
+            redShiftRef.current?.setAttribute("dx", (v * 5.5).toFixed(2));
+            blueShiftRef.current?.setAttribute("dx", (-v * 5.5).toFixed(2));
+            vp.style.filter = v > 0.03 ? "url(#zoom-cinema-fx)" : "";
+          }
+        },
+      },
+      0.6
+    );
+
+    tl.call(
+      () => {
+        setDetailHotspot(hotspot);
+        requestAnimationFrame(() => {
+          if (detailViewRef.current) {
+            gsap.fromTo(
+              detailViewRef.current,
+              { opacity: 0, scale: 0.92 },
+              { opacity: 1, scale: 1, duration: 0.44, ease: "power2.out" }
+            );
+          }
+        });
+      },
+      null,
+      0.66
+    );
+  }, []);
+
+  // ── Reverse Camera Zoom-Out Back to Ecosystem ──
+  const handleDetailBack = useCallback(() => {
+    const vp = viewportRef.current;
+    if (!vp || isZoomTransitioningRef.current) return;
+
+    isZoomTransitioningRef.current = true;
+    const isMobile =
+      typeof window !== "undefined" && window.innerWidth < 768;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ??
+        false);
+
+    if (prefersReducedMotion) {
+      setDetailHotspot(null);
+      isZoomTransitioningRef.current = false;
+      return;
+    }
+
+    const { hsX, hsY } = zoomFocalRef.current;
+    vp.style.transformOrigin = `${hsX.toFixed(1)}px ${hsY.toFixed(1)}px`;
+
+    const controlEls = document.querySelectorAll(
+      ".nav-controls, .zoom-controls, .explore-floating-dock"
+    );
+    const fxState = { intensity: 0 };
+
+    const tl = gsap.timeline({
+      onComplete: () => {
+        vp.style.filter = "";
+        vp.style.transform = "";
+        vp.style.transformOrigin = "";
+        setDetailHotspot(null);
+        if (cardElementRef.current) {
+          gsap.fromTo(
+            cardElementRef.current,
+            { opacity: 0, scale: 0.94 },
+            { opacity: 1, scale: 1, duration: 0.28, ease: "power2.out" }
+          );
+        }
+        isZoomTransitioningRef.current = false;
+      },
+    });
+
+    if (detailViewRef.current) {
+      tl.to(
+        detailViewRef.current,
+        { opacity: 0, scale: 0.92, duration: 0.28, ease: "power2.in" },
+        0
+      );
+    }
+
+    tl.to(
+      vp,
+      {
+        scale: 1,
+        duration: isMobile ? 0.72 : 0.92,
+        ease: "power3.inOut",
+      },
+      0.06
+    );
+
+    tl.to(
+      fxState,
+      {
+        intensity: 0.85,
+        duration: 0.34,
+        ease: "power2.in",
+        onUpdate: () => {
+          const v = fxState.intensity;
+          if (isMobile) {
+            vp.style.filter = v > 0.05 ? `blur(${(v * 2.2).toFixed(1)}px)` : "";
+          } else {
+            blurFilterRef.current?.setAttribute("stdDeviation", (v * 2.8).toFixed(2));
+            redShiftRef.current?.setAttribute("dx", (v * 4.5).toFixed(2));
+            blueShiftRef.current?.setAttribute("dx", (-v * 4.5).toFixed(2));
+            vp.style.filter = v > 0.03 ? "url(#zoom-cinema-fx)" : "";
+          }
+        },
+      },
+      0.12
+    );
+
+    tl.to(
+      fxState,
+      {
+        intensity: 0,
+        duration: 0.36,
+        ease: "power2.out",
+        onUpdate: () => {
+          const v = fxState.intensity;
+          if (isMobile) {
+            vp.style.filter = v > 0.05 ? `blur(${(v * 2.2).toFixed(1)}px)` : "";
+          } else {
+            blurFilterRef.current?.setAttribute("stdDeviation", (v * 2.8).toFixed(2));
+            redShiftRef.current?.setAttribute("dx", (v * 4.5).toFixed(2));
+            blueShiftRef.current?.setAttribute("dx", (-v * 4.5).toFixed(2));
+            vp.style.filter = v > 0.03 ? "url(#zoom-cinema-fx)" : "";
+          }
+        },
+      },
+      0.52
+    );
+
+    tl.to(
+      controlEls,
+      { opacity: 1, duration: 0.3, ease: "power2.out" },
+      0.66
+    );
+  }, []);
+
+  // Close full-screen detail view on Escape
+  useEffect(() => {
+    if (!detailHotspot) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") handleDetailBack();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [detailHotspot, handleDetailBack]);
 
   const introClass = !introComplete
     ? "ecosystem-intro-blur"
@@ -590,6 +865,9 @@ export default function EcosystemViewer({ introComplete = true }) {
           />
         </div>
 
+        {/* Post-scroll volumetric cloud layer above revealed ecosystem */}
+        <VolumetricCloudOverlay visible={introComplete} />
+
         {/* Navigation Joystick — bottom left */}
         <NavigationControls onPan={handleJoystickPan} />
 
@@ -621,12 +899,54 @@ export default function EcosystemViewer({ introComplete = true }) {
         />
 
         {/* Info Card */}
-        {selectedHotspot && (
+        {selectedHotspot && !detailHotspot && (
           <InfoCard
             ref={cardElementRef}
             hotspot={selectedHotspot}
             initialPos={cardPos}
             onClose={handleCloseInfoCard}
+            onExploreComponent={handleExploreComponent}
+          />
+        )}
+
+        {/* Radial speed-tunnel & SVG Chromatic Aberration / Motion Blur defs */}
+        <div ref={zoomTunnelRef} className="zoom-tunnel-overlay" aria-hidden="true" />
+        <svg className="zoom-fx-svg-defs" aria-hidden="true">
+          <defs>
+            <filter id="zoom-cinema-fx" x="-10%" y="-10%" width="120%" height="120%">
+              <feGaussianBlur ref={blurFilterRef} in="SourceGraphic" stdDeviation="0" result="blurred" />
+              <feColorMatrix
+                in="blurred"
+                type="matrix"
+                values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"
+                result="redOnly"
+              />
+              <feOffset ref={redShiftRef} in="redOnly" dx="0" dy="0" result="redShifted" />
+              <feColorMatrix
+                in="blurred"
+                type="matrix"
+                values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0"
+                result="greenOnly"
+              />
+              <feColorMatrix
+                in="blurred"
+                type="matrix"
+                values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
+                result="blueOnly"
+              />
+              <feOffset ref={blueShiftRef} in="blueOnly" dx="0" dy="0" result="blueShifted" />
+              <feBlend in="redShifted" in2="greenOnly" mode="screen" result="rg" />
+              <feBlend in="rg" in2="blueShifted" mode="screen" />
+            </filter>
+          </defs>
+        </svg>
+
+        {/* Full-Screen Component Detail View */}
+        {detailHotspot && (
+          <ComponentDetailView
+            ref={detailViewRef}
+            hotspot={detailHotspot}
+            onBack={handleDetailBack}
           />
         )}
       </div>

@@ -19,25 +19,49 @@
   display: none;
 }
 
-/* ── Intro section: FIXED viewport so it NEVER scrolls vertically ──── */
-.cloud-intro-section {
+/* ── Pinned stage: transparent so blurred ecosystem is visible ──── */
+.reveal-pinned-stage {
   position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
   pointer-events: none;
-  background: radial-gradient(
-    ellipse at 50% 55%,
-    rgba(210, 225, 245, 0.10) 0%,
-    transparent 65%
-  );
+  background: transparent;
 }
 
 /* ── Spacer for scroll distance ────────────────────── */
 .intro-scroll-spacer {
   width: 100%;
   height: 200vh;
+  pointer-events: none;
+}
+
+/* ── Aligned Ecosystem Artwork Frame ───────────────── */
+.reveal-artwork-frame {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.reveal-img-washed {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  filter: grayscale(1);
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.reveal-webgl-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
   pointer-events: none;
 }
 
@@ -49,43 +73,23 @@
   height: 100%;
   z-index: 20;
   pointer-events: none;
-  overflow: visible;
+  overflow: hidden;
 }
 
-/* ── Drift wrapper (outer div)
-   Handles continuous idle movement via GSAP.
-   Positioned absolutely using the cloud config styles. ── */
-.cloud-drift-wrap {
-  position: absolute;
-  display: block;
-  pointer-events: none;
-  will-change: transform;
-}
-
-/* Depth-specific z-index stacking */
-.cloud-depth-0 { z-index: 1; }
-.cloud-depth-1 { z-index: 5; }
-.cloud-depth-2 { z-index: 10; }
-.cloud-depth-3 { z-index: 15; }
-
-/* ── Cloud image (inner img)
-   Handles scroll-reveal dispersal via ScrollTrigger.
-   Fills its wrapper; never stretches beyond native res
-   because wrapper width is capped via min(). ─────────── */
-.cloud-element {
+.cloud-webgl-canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
   pointer-events: none;
-  user-select: none;
-  -webkit-user-drag: none;
-  will-change: transform, opacity;
-  /* Crisp rendering — prevent browser scaling artifacts */
-  image-rendering: auto;
-  -webkit-image-rendering: auto;
-  /* GPU layer for smooth compositing */
-  -webkit-transform: translateZ(0);
-  backface-visibility: hidden;
+}
+
+.cloud-fallback-fog {
+  background: radial-gradient(
+    ellipse at 50% 48%,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(246, 250, 255, 0.88) 55%,
+    rgba(240, 246, 255, 0.84) 100%
+  );
 }
 
 /* ── Title ─────────────────────────────────────────── */
@@ -101,17 +105,42 @@
 }
 
 .intro-title {
-  font-family: 'Plus Jakarta Sans', var(--font-primary);
+  font-family: 'Lora', Georgia, serif;
   font-weight: 700;
   font-size: clamp(36px, 6vw, 78px);
   line-height: 1.12;
-  letter-spacing: -0.025em;
-  color: #0f172a;
+  letter-spacing: -0.02em;
+  color: #17B495;
   text-shadow:
-    0 2px 24px rgba(255, 255, 255, 0.75),
-    0 0 80px rgba(255, 255, 255, 0.45);
+    0 2px 24px rgba(255, 255, 255, 0.85),
+    0 0 80px rgba(255, 255, 255, 0.5);
   white-space: nowrap;
   user-select: none;
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.intro-title-cursor {
+  display: inline-block;
+  width: 2.5px;
+  height: 0.88em;
+  margin-left: 4px;
+  background-color: #17B495;
+  vertical-align: baseline;
+  animation: intro-cursor-blink 0.85s step-end infinite;
+}
+
+.intro-title-cursor--done {
+  animation: intro-cursor-fade 0.5s ease-out 0.9s forwards;
+}
+
+@keyframes intro-cursor-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+@keyframes intro-cursor-fade {
+  to { opacity: 0; }
 }
 
 /* ── Scroll hint ───────────────────────────────────── */
@@ -133,13 +162,11 @@
 .scroll-hint-line {
   width: 1.5px;
   height: 36px;
-  background: linear-gradient(
-    to bottom,
-    transparent,
-    rgba(15, 23, 42, 0.22) 30%,
-    rgba(15, 23, 42, 0.35) 70%,
-    transparent
-  );
+  background: linear-gradient(to bottom,
+      transparent,
+      rgba(15, 23, 42, 0.22) 30%,
+      rgba(15, 23, 42, 0.35) 70%,
+      transparent);
   border-radius: 1px;
 }
 
@@ -154,8 +181,15 @@
 }
 
 @keyframes hint-bob {
-  0%, 100% { transform: translateX(-50%) translateY(0); }
-  50%      { transform: translateX(-50%) translateY(6px); }
+
+  0%,
+  100% {
+    transform: translateX(-50%) translateY(0);
+  }
+
+  50% {
+    transform: translateX(-50%) translateY(6px);
+  }
 }
 
 /* ============================================
@@ -168,10 +202,8 @@
 }
 
 .ecosystem-intro-blur .ecosystem-viewport {
-  filter: blur(14px);
-  transform: scale(0.94);
-  transform-origin: center center;
-  will-change: transform, filter;
+  filter: none;
+  transform: none;
 }
 
 .ecosystem-intro-blur .nav-controls,
