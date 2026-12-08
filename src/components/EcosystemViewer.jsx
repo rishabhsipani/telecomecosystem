@@ -1,6 +1,7 @@
 import { useRef, useCallback, useEffect, useState } from "react";
 import gsap from "gsap";
 import World from "./World";
+import HotspotLayer from "./HotspotLayer";
 import InfoCard from "./InfoCard";
 import NavigationControls from "./NavigationControls";
 import ZoomControls from "./ZoomControls";
@@ -20,6 +21,7 @@ const IMG_H = 941;
 export default function EcosystemViewer({ introComplete = true }) {
   const viewportRef = useRef(null);
   const worldRef = useRef(null);
+  const hotspotStageRef = useRef(null);
 
   // High-frequency refs (no React re-render on pointer move)
   const transformRef = useRef({ x: 0, y: 0, scale: 1 });
@@ -98,8 +100,9 @@ export default function EcosystemViewer({ introComplete = true }) {
     const t = transform || transformRef.current;
 
     // Hotspot on-screen position in viewport coordinates
-    const hsScreenX = t.x + (hotspot.x / 100) * wSize.width * t.scale;
-    const hsScreenY = t.y + (hotspot.y / 100) * wSize.height * t.scale;
+    const scale = t.scale ?? transformRef.current.scale ?? 1;
+    const hsScreenX = t.x + (hotspot.x / 100) * wSize.width * scale;
+    const hsScreenY = t.y + (hotspot.y / 100) * wSize.height * scale;
 
     const cardW = 332;
     const cardH = 490;
@@ -148,8 +151,10 @@ export default function EcosystemViewer({ introComplete = true }) {
       t.x = clamped.x;
       t.y = clamped.y;
 
+      const targets = hotspotStageRef.current ? [el, hotspotStageRef.current] : el;
+
       if (animated) {
-        gsap.to(el, {
+        gsap.to(targets, {
           x: t.x,
           y: t.y,
           scale: t.scale,
@@ -165,7 +170,7 @@ export default function EcosystemViewer({ introComplete = true }) {
           },
         });
       } else {
-        gsap.set(el, { x: t.x, y: t.y, scale: t.scale });
+        gsap.set(targets, { x: t.x, y: t.y, scale: t.scale });
         setWorldScale(t.scale);
         updateCardPos();
       }
@@ -198,6 +203,10 @@ export default function EcosystemViewer({ introComplete = true }) {
     if (el) {
       el.style.width = `${displayW}px`;
       el.style.height = `${displayH}px`;
+    }
+    if (hotspotStageRef.current) {
+      hotspotStageRef.current.style.width = `${displayW}px`;
+      hotspotStageRef.current.style.height = `${displayH}px`;
     }
 
     transformRef.current = {
@@ -414,8 +423,8 @@ export default function EcosystemViewer({ introComplete = true }) {
       transformRef.current.x = clamped.x;
       transformRef.current.y = clamped.y;
 
-      // Calculate initial card position based on destination
-      const initialPos = calculateCardPosition(hotspot, clamped);
+      // Calculate initial card position based on full destination transform (including scale)
+      const initialPos = calculateCardPosition(hotspot, transformRef.current);
       setCardPos(initialPos);
 
       applyTransform(true, 0.7);
@@ -725,36 +734,41 @@ export default function EcosystemViewer({ introComplete = true }) {
       (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ??
         false);
 
-    if (prefersReducedMotion) {
-      setDetailHotspot(null);
-      isZoomTransitioningRef.current = false;
-      return;
-    }
-
-    const { hsX, hsY } = zoomFocalRef.current;
-    vp.style.transformOrigin = `${hsX.toFixed(1)}px ${hsY.toFixed(1)}px`;
-
-    const controlEls = document.querySelectorAll(
-      ".nav-controls, .zoom-controls, .explore-floating-dock"
-    );
-    const fxState = { intensity: 0 };
-
-    const tl = gsap.timeline({
-      onComplete: () => {
-        vp.style.filter = "";
-        vp.style.transform = "";
-        vp.style.transformOrigin = "";
-        setDetailHotspot(null);
-        if (cardElementRef.current) {
-          gsap.fromTo(
-            cardElementRef.current,
-            { opacity: 0, scale: 0.94 },
-            { opacity: 1, scale: 1, duration: 0.28, ease: "power2.out" }
+      if (prefersReducedMotion) {
+        if (selectedHotspotRef.current) {
+          setCardPos(
+            calculateCardPosition(selectedHotspotRef.current, transformRef.current)
           );
         }
+        setDetailHotspot(null);
+        requestAnimationFrame(updateCardPos);
         isZoomTransitioningRef.current = false;
-      },
-    });
+        return;
+      }
+
+      const { hsX, hsY } = zoomFocalRef.current;
+      vp.style.transformOrigin = `${hsX.toFixed(1)}px ${hsY.toFixed(1)}px`;
+
+      const controlEls = document.querySelectorAll(
+        ".nav-controls, .zoom-controls, .explore-floating-dock"
+      );
+      const fxState = { intensity: 0 };
+
+      const tl = gsap.timeline({
+        onComplete: () => {
+          gsap.set(vp, { clearProps: "transform,transformOrigin,filter" });
+          if (selectedHotspotRef.current) {
+            setCardPos(
+              calculateCardPosition(
+                selectedHotspotRef.current,
+                transformRef.current
+              )
+            );
+          }
+          setDetailHotspot(null);
+          isZoomTransitioningRef.current = false;
+        },
+      });
 
     if (detailViewRef.current) {
       tl.to(
@@ -821,7 +835,14 @@ export default function EcosystemViewer({ introComplete = true }) {
       { opacity: 1, duration: 0.3, ease: "power2.out" },
       0.66
     );
-  }, []);
+  }, [calculateCardPosition, updateCardPos]);
+
+  // Sync InfoCard position whenever it mounts or re-mounts after closing detail view
+  useEffect(() => {
+    if (selectedHotspot && !detailHotspot) {
+      updateCardPos();
+    }
+  }, [selectedHotspot, detailHotspot, updateCardPos]);
 
   // Close full-screen detail view on Escape
   useEffect(() => {
@@ -862,11 +883,25 @@ export default function EcosystemViewer({ introComplete = true }) {
             onHotspotClick={handleHotspotClick}
             onHotspotHover={handleHotspotHover}
             onImageLoad={handleImageLoad}
+            showHotspots={false}
           />
         </div>
 
-        {/* Post-scroll volumetric cloud layer above revealed ecosystem */}
+        {/* Post-scroll volumetric cloud layer above ecosystem image */}
         <VolumetricCloudOverlay visible={introComplete} />
+
+        {/* Hotspots rendered ABOVE the cloud layer */}
+        <div
+          ref={hotspotStageRef}
+          className="world-container world-hotspot-stage"
+        >
+          <HotspotLayer
+            selectedId={selectedId}
+            worldScale={worldScale}
+            onHotspotClick={handleHotspotClick}
+            onHotspotHover={handleHotspotHover}
+          />
+        </div>
 
         {/* Navigation Joystick — bottom left */}
         <NavigationControls onPan={handleJoystickPan} />

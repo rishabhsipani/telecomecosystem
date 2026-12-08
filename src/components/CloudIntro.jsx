@@ -204,10 +204,10 @@ export default function CloudIntro({ onIntroComplete }) {
 
     syncArtworkSize();
 
-    // ── Three.js Volumetric Cloud Layer (upper 35-45%) ──────────────
+    // ── Three.js Volumetric Cloud Layer ──────────────────────────────
     const isMobile = detectMobileDevice();
-    const renderScale = isMobile ? 0.38 : 0.5;
-    const maxDpr = 1;
+    const renderScale = isMobile ? 0.6 : 0.85;
+    const maxDpr = isMobile ? 1 : 1.5;
 
     let renderer = null;
     let scene = null;
@@ -223,7 +223,25 @@ export default function CloudIntro({ onIntroComplete }) {
       uResolution: { value: new THREE.Vector2(1, 1) },
       uScroll: { value: 0.0 },
       uOpacity: { value: 1.0 },
+      uMouse: { value: new THREE.Vector2(0, 0) },
     };
+
+    const isTouchDevice =
+      window.matchMedia?.("(pointer: coarse)")?.matches ?? false;
+    const targetMouse = { x: 0, y: 0 };
+    const handlePointerMove = (e) => {
+      if (e.pointerType !== "mouse") return;
+      targetMouse.x = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
+      targetMouse.y = -(e.clientY / Math.max(window.innerHeight, 1)) * 2 + 1;
+    };
+    const handlePointerLeave = () => {
+      targetMouse.x = 0;
+      targetMouse.y = 0;
+    };
+    if (!isTouchDevice && !prefersReducedMotion) {
+      window.addEventListener("pointermove", handlePointerMove, { passive: true });
+      document.addEventListener("mouseleave", handlePointerLeave);
+    }
 
     try {
       noiseTexture = createCloudNoiseTexture(128);
@@ -288,6 +306,11 @@ export default function CloudIntro({ onIntroComplete }) {
           lastTime = now;
           uniforms.uTime.value += dt;
           revealUniforms.uTime.value += dt;
+          if (!isTouchDevice) {
+            const ease = 1 - Math.exp(-dt * 4.5);
+            uniforms.uMouse.value.x += (targetMouse.x - uniforms.uMouse.value.x) * ease;
+            uniforms.uMouse.value.y += (targetMouse.y - uniforms.uMouse.value.y) * ease;
+          }
           renderer.render(scene, camera);
           renderReveal();
         };
@@ -408,6 +431,8 @@ export default function CloudIntro({ onIntroComplete }) {
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
       window.removeEventListener("resize", handleWindowResize);
+      window.removeEventListener("pointermove", handlePointerMove);
+      document.removeEventListener("mouseleave", handlePointerLeave);
       tl.kill();
       ScrollTrigger.getAll().forEach((st) => st.kill());
       if (renderer) {

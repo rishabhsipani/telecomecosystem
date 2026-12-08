@@ -28,7 +28,8 @@ export default function VolumetricCloudOverlay({ visible }) {
     const prefersReducedMotion =
       window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
     const isMobile = detectMobileDevice();
-    const renderScale = isMobile ? 0.35 : 0.45;
+    const renderScale = isMobile ? 0.6 : 0.85;
+    const maxDpr = isMobile ? 1 : 1.5;
 
     let renderer = null;
     let scene = null;
@@ -42,7 +43,25 @@ export default function VolumetricCloudOverlay({ visible }) {
       uNoiseTex: { value: null },
       uTime: { value: 24.0 },
       uResolution: { value: new THREE.Vector2(1, 1) },
+      uMouse: { value: new THREE.Vector2(0, 0) },
     };
+
+    const isTouchDevice =
+      window.matchMedia?.("(pointer: coarse)")?.matches ?? false;
+    const targetMouse = { x: 0, y: 0 };
+    const handlePointerMove = (e) => {
+      if (e.pointerType !== "mouse") return;
+      targetMouse.x = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
+      targetMouse.y = -(e.clientY / Math.max(window.innerHeight, 1)) * 2 + 1;
+    };
+    const handlePointerLeave = () => {
+      targetMouse.x = 0;
+      targetMouse.y = 0;
+    };
+    if (!isTouchDevice && !prefersReducedMotion) {
+      window.addEventListener("pointermove", handlePointerMove, { passive: true });
+      document.addEventListener("mouseleave", handlePointerLeave);
+    }
 
     try {
       noiseTexture = createCloudNoiseTexture(128);
@@ -82,7 +101,7 @@ export default function VolumetricCloudOverlay({ visible }) {
         const height = container.clientHeight || window.innerHeight;
         const renderW = Math.max(1, Math.floor(width * renderScale));
         const renderH = Math.max(1, Math.floor(height * renderScale));
-        renderer.setPixelRatio(1);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
         renderer.setSize(renderW, renderH, false);
         uniforms.uResolution.value.set(renderW, renderH);
       };
@@ -102,6 +121,11 @@ export default function VolumetricCloudOverlay({ visible }) {
           const dt = Math.min((now - lastTime) * 0.001, 0.05);
           lastTime = now;
           uniforms.uTime.value += dt;
+          if (!isTouchDevice) {
+            const ease = 1 - Math.exp(-dt * 4.5);
+            uniforms.uMouse.value.x += (targetMouse.x - uniforms.uMouse.value.x) * ease;
+            uniforms.uMouse.value.y += (targetMouse.y - uniforms.uMouse.value.y) * ease;
+          }
           renderer.render(scene, camera);
         };
         rafId = requestAnimationFrame(animate);
@@ -112,6 +136,8 @@ export default function VolumetricCloudOverlay({ visible }) {
 
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
+      window.removeEventListener("pointermove", handlePointerMove);
+      document.removeEventListener("mouseleave", handlePointerLeave);
       if (renderer) {
         renderer._cleanupResize?.();
         renderer.dispose();

@@ -4,7 +4,14 @@ import ecosystemImage from "../assets/telecom-ecosystem.jpg";
 
 const World = memo(
   forwardRef(function World(
-    { selectedId, worldScale, onHotspotClick, onHotspotHover, onImageLoad },
+    {
+      selectedId,
+      worldScale,
+      onHotspotClick,
+      onHotspotHover,
+      onImageLoad,
+      showHotspots = true,
+    },
     ref
   ) {
     return (
@@ -16,12 +23,14 @@ const World = memo(
           onLoad={onImageLoad}
           draggable={false}
         />
-        <HotspotLayer
-          selectedId={selectedId}
-          worldScale={worldScale}
-          onHotspotClick={onHotspotClick}
-          onHotspotHover={onHotspotHover}
-        />
+        {showHotspots && (
+          <HotspotLayer
+            selectedId={selectedId}
+            worldScale={worldScale}
+            onHotspotClick={onHotspotClick}
+            onHotspotHover={onHotspotHover}
+          />
+        )}
       </div>
     );
   })

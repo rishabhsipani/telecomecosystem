@@ -2,6 +2,7 @@ import { useState, useCallback } from "react";
 import EcosystemViewer from "./components/EcosystemViewer";
 import CloudIntro from "./components/CloudIntro";
 import RadialColourReveal from "./components/RadialColourReveal";
+import CustomCursor from "./components/CustomCursor";
 import "./styles/ecosystem.css";
 import "./styles/cloud-intro.css";
 
@@ -30,6 +31,7 @@ function App() {
       {!introComplete && (
         <CloudIntro onIntroComplete={handleIntroComplete} />
       )}
+      <CustomCursor />
     </>
   );
 }
