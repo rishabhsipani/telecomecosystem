@@ -51,6 +51,8 @@ const ExploreMenu = memo(function ExploreMenu({
   onClose,
   onSelect,
   activeId,
+  hotspots,
+  onAdminLogin,
 }) {
   const panelRef = useRef(null);
 
@@ -69,6 +71,26 @@ const ExploreMenu = memo(function ExploreMenu({
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
+
+  let leftGroups = MENU_GROUPS_LEFT;
+  let rightGroups = MENU_GROUPS_RIGHT;
+
+  if (Array.isArray(hotspots)) {
+    const byCat = new Map();
+    hotspots.forEach((h) => {
+      const cat = (h.category || "General").toUpperCase();
+      if (!byCat.has(cat)) byCat.set(cat, []);
+      byCat.get(cat).push({ id: h.id, name: h.title });
+    });
+    const allGroups = Array.from(byCat.entries()).map(([title, items]) => ({
+      id: title.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+      title,
+      items,
+    }));
+    const mid = Math.ceil(allGroups.length / 2);
+    leftGroups = allGroups.slice(0, mid);
+    rightGroups = allGroups.slice(mid);
+  }
 
   return (
     <div
@@ -99,12 +121,32 @@ const ExploreMenu = memo(function ExploreMenu({
             </p>
           </div>
 
-          <button
-            className="explore-close-btn"
-            onClick={onClose}
-            aria-label="Close Explore Ecosystem menu"
-            type="button"
-          >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {onAdminLogin && (
+              <button
+                type="button"
+                onClick={onAdminLogin}
+                style={{
+                  padding: "7px 14px",
+                  borderRadius: 999,
+                  border: "1px solid rgba(86, 56, 245, 0.28)",
+                  background: "rgba(86, 56, 245, 0.08)",
+                  color: "#4338ca",
+                  fontFamily: "inherit",
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Admin Login
+              </button>
+            )}
+            <button
+              className="explore-close-btn"
+              onClick={onClose}
+              aria-label="Close Explore Ecosystem menu"
+              type="button"
+            >
             <svg
               viewBox="0 0 24 24"
               width="14"
@@ -119,13 +161,14 @@ const ExploreMenu = memo(function ExploreMenu({
               <line x1="6" y1="6" x2="18" y2="18" />
             </svg>
           </button>
+          </div>
         </div>
 
         {/* Content: 2-column layout */}
         <div className="explore-menu-content">
           {/* Left Column: Space & Satellite, Maritime */}
           <div className="explore-menu-column explore-menu-column--left">
-            {MENU_GROUPS_LEFT.map((group) => (
+            {leftGroups.map((group) => (
               <section key={group.id} className="explore-group-section">
                 <h3 className="explore-group-heading">{group.title}</h3>
                 <ul className="explore-group-list">
@@ -164,7 +207,7 @@ const ExploreMenu = memo(function ExploreMenu({
 
           {/* Right Column: Mobile & Core Infrastructure, Aviation */}
           <div className="explore-menu-column explore-menu-column--right">
-            {MENU_GROUPS_RIGHT.map((group) => (
+            {rightGroups.map((group) => (
               <section key={group.id} className="explore-group-section">
                 <h3 className="explore-group-heading">{group.title}</h3>
                 <ul className="explore-group-list">

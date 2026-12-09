@@ -5,6 +5,8 @@ import ecosystemImage from "../assets/telecom-ecosystem.jpg";
 const World = memo(
   forwardRef(function World(
     {
+      imageSrc,
+      hotspots,
       selectedId,
       worldScale,
       onHotspotClick,
@@ -17,7 +19,7 @@ const World = memo(
     return (
       <div ref={ref} className="world-container">
         <img
-          src={ecosystemImage}
+          src={imageSrc || ecosystemImage}
           alt="Telecom Ecosystem"
           className="world-image"
           onLoad={onImageLoad}
@@ -25,6 +27,7 @@ const World = memo(
         />
         {showHotspots && (
           <HotspotLayer
+            hotspots={hotspots}
             selectedId={selectedId}
             worldScale={worldScale}
             onHotspotClick={onHotspotClick}

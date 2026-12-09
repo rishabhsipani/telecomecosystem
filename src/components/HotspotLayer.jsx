@@ -1,16 +1,18 @@
 import { memo } from "react";
 import Hotspot from "./Hotspot";
-import { hotspots } from "../data/hotspots";
+import { hotspots as defaultHotspots } from "../data/hotspots";
 
 const HotspotLayer = memo(function HotspotLayer({
+  hotspots,
   selectedId,
   worldScale,
   onHotspotClick,
   onHotspotHover,
 }) {
+  const list = hotspots || defaultHotspots;
   return (
     <div className="hotspot-layer">
-      {hotspots.map((hotspot) => (
+      {list.map((hotspot) => (
         <Hotspot
           key={hotspot.id}
           hotspot={hotspot}

@@ -1,4 +1,5 @@
-import iconSatellite from "../assets/icons/satellite.jpg";
+import iconSatellite from "../assets/icons/INSAT _ GSAT Satellite.webp";
+import iconNavic from "../assets/icons/NAVIC _ GPS Satellite.webp";
 import iconSpace from "../assets/icons/space.jpg";
 import iconAircraft from "../assets/icons/aircraft.jpg";
 import iconRadar from "../assets/icons/radar.jpg";
@@ -43,7 +44,7 @@ export const hotspots = [
     category: "SPACE",
     x: 52.09,
     y: 5.31,
-    icon: iconSatellite,
+    icon: iconNavic,
     description:
       "Regional navigation satellite system providing accurate real-time positioning and timing services for both civilian and strategic military applications.",
     connections: [

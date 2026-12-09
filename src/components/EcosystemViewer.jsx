@@ -9,7 +9,7 @@ import ExploreDock from "./ExploreDock";
 import ExploreMenu from "./ExploreMenu";
 import VolumetricCloudOverlay from "./VolumetricCloudOverlay";
 import ComponentDetailView from "./ComponentDetailView";
-import { hotspots } from "../data/hotspots";
+import { hotspots as defaultHotspots } from "../data/hotspots";
 
 // Constants
 const MIN_ZOOM = 1.0;
@@ -18,7 +18,11 @@ const ZOOM_SPEED = 0.08;
 const IMG_W = 1672;
 const IMG_H = 941;
 
-export default function EcosystemViewer({ introComplete = true }) {
+export default function EcosystemViewer({ introComplete = true, ecosystemData = null, onAdminLogin = null }) {
+  const activeHotspots = ecosystemData?.hotspots || defaultHotspots;
+  const activeImgW = ecosystemData?.imageWidth || IMG_W;
+  const activeImgH = ecosystemData?.imageHeight || IMG_H;
+  const activeImageSrc = ecosystemData?.image || undefined;
   const viewportRef = useRef(null);
   const worldRef = useRef(null);
   const hotspotStageRef = useRef(null);
@@ -52,7 +56,7 @@ export default function EcosystemViewer({ introComplete = true }) {
   const isZoomTransitioningRef = useRef(false);
   const zoomFocalRef = useRef({ hsX: 0, hsY: 0 });
   const selectedHotspot = selectedId
-    ? hotspots.find((h) => h.id === selectedId)
+    ? activeHotspots.find((h) => h.id === selectedId)
     : null;
   const selectedHotspotRef = useRef(selectedHotspot);
   useEffect(() => {
@@ -185,7 +189,7 @@ export default function EcosystemViewer({ introComplete = true }) {
 
     const vpW = vp.clientWidth;
     const vpH = vp.clientHeight;
-    const imgAspect = IMG_W / IMG_H;
+    const imgAspect = activeImgW / activeImgH;
     const vpAspect = vpW / vpH;
 
     let displayW, displayH;
@@ -440,7 +444,7 @@ export default function EcosystemViewer({ introComplete = true }) {
         return;
       }
 
-      const hotspot = hotspots.find((h) => h.id === id);
+      const hotspot = activeHotspots.find((h) => h.id === id);
       if (!hotspot) return;
 
       focusHotspot(hotspot);
@@ -457,7 +461,7 @@ export default function EcosystemViewer({ introComplete = true }) {
   const handleSelectComponent = useCallback(
     (id) => {
       setIsMenuOpen(false);
-      const hotspot = hotspots.find((h) => h.id === id);
+      const hotspot = activeHotspots.find((h) => h.id === id);
       if (!hotspot) return;
       focusHotspot(hotspot);
     },
@@ -515,17 +519,17 @@ export default function EcosystemViewer({ introComplete = true }) {
   const navigateHotspot = useCallback(
     (direction) => {
       if (!selectedId) return;
-      const currentIndex = hotspots.findIndex((h) => h.id === selectedId);
+      const currentIndex = activeHotspots.findIndex((h) => h.id === selectedId);
       if (currentIndex === -1) return;
 
       let nextIndex;
       if (direction === 'next') {
-        nextIndex = (currentIndex + 1) % hotspots.length;
+        nextIndex = (currentIndex + 1) % activeHotspots.length;
       } else {
-        nextIndex = (currentIndex - 1 + hotspots.length) % hotspots.length;
+        nextIndex = (currentIndex - 1 + activeHotspots.length) % activeHotspots.length;
       }
 
-      const nextHotspot = hotspots[nextIndex];
+      const nextHotspot = activeHotspots[nextIndex];
       focusHotspot(nextHotspot);
     },
     [selectedId, focusHotspot]
@@ -878,6 +882,7 @@ export default function EcosystemViewer({ introComplete = true }) {
         >
           <World
             ref={worldRef}
+            imageSrc={activeImageSrc}
             selectedId={selectedId}
             worldScale={worldScale}
             onHotspotClick={handleHotspotClick}
@@ -896,6 +901,7 @@ export default function EcosystemViewer({ introComplete = true }) {
           className="world-container world-hotspot-stage"
         >
           <HotspotLayer
+            hotspots={activeHotspots}
             selectedId={selectedId}
             worldScale={worldScale}
             onHotspotClick={handleHotspotClick}
@@ -931,6 +937,8 @@ export default function EcosystemViewer({ introComplete = true }) {
           onClose={handleCloseMenu}
           onSelect={handleSelectComponent}
           activeId={selectedId}
+          hotspots={ecosystemData ? activeHotspots : undefined}
+          onAdminLogin={onAdminLogin}
         />
 
         {/* Info Card */}

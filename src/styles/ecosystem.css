@@ -1571,7 +1571,7 @@ html, body, #root {
 
 .detail-editorial-hero {
   display: grid;
-  grid-template-columns: 290px 1fr;
+  grid-template-columns: 340px 1fr;
   gap: 34px;
   align-items: center;
   padding-bottom: 20px;
@@ -1605,14 +1605,14 @@ html, body, #root {
 }
 
 .detail-editorial-media {
-  width: 290px;
-  height: 236px;
-  border-radius: 24px;
+  width: 340px;
+  aspect-ratio: 16 / 9;
+  border-radius: 22px;
   overflow: hidden;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.38);
 }
 
 .detail-fullscreen-img {
@@ -1762,8 +1762,9 @@ html, body, #root {
   }
 
   .detail-editorial-media {
-    width: 190px;
-    height: 150px;
+    width: min(280px, 100%);
+    height: auto;
+    aspect-ratio: 16 / 9;
   }
 
   .detail-editorial-section {
