@@ -25,6 +25,7 @@ import CsvImportPage from './CsvImportPage';
 import MediaLibraryPage from './MediaLibraryPage';
 import SettingsPage from './SettingsPage';
 import { loadSettings, saveSettings } from './settingsStore';
+import { api, isBackendEnabled, setAccessToken } from './apiClient';
 import HotspotMapper from './HotspotMapper';
 import EcosystemViewer from '../components/EcosystemViewer';
 import '../styles/admin.css';
@@ -407,8 +408,27 @@ export default function AdminApp({ onExitAdmin }) {
     );
   };
 
-  const handleLoginSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
+    if (isBackendEnabled()) {
+      try {
+        const res = await api.login(loginUser.trim(), loginPass);
+        if (res?.accessToken) {
+          setAccessToken(res.accessToken);
+          try {
+            sessionStorage.setItem(ADMIN_AUTH_KEY, 'true');
+          } catch {
+            // ignore storage errors
+          }
+          setLoginError('');
+          setIsAuthenticated(true);
+          return;
+        }
+      } catch (err) {
+        setLoginError(err.message || 'Authentication failed.');
+        return;
+      }
+    }
     if (loginUser.trim() === 'rishabh' && loginPass === '123456789') {
       try {
         sessionStorage.setItem(ADMIN_AUTH_KEY, 'true');
@@ -782,12 +802,18 @@ export default function AdminApp({ onExitAdmin }) {
   const handleSaveDraft = () => {
     if (!activeEcosystem) return;
     handleUpdateEcosystem(activeEcosystem.id, { status: 'draft' });
+    if (isBackendEnabled()) {
+      api.draftEcosystem(activeEcosystem.id).catch(() => {});
+    }
     showToast('Saved as draft', 'success');
   };
 
   const handlePublishChanges = () => {
     if (!activeEcosystem) return;
     handleUpdateEcosystem(activeEcosystem.id, { status: 'published' });
+    if (isBackendEnabled()) {
+      api.publishEcosystem(activeEcosystem.id).catch(() => {});
+    }
     showToast('Published changes', 'success');
   };
 
