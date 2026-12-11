@@ -83,6 +83,9 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
+  deleteHotspot: (id) =>
+    request(`/hotspots/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  listMedia: () => request('/media'),
   uploadMedia: (file, extra = {}) => {
     const fd = new FormData();
     fd.append('file', file);

@@ -10,6 +10,7 @@ import ExploreMenu from "./ExploreMenu";
 import VolumetricCloudOverlay from "./VolumetricCloudOverlay";
 import ComponentDetailView from "./ComponentDetailView";
 import { hotspots as defaultHotspots } from "../data/hotspots";
+import { clampViewportTransform } from "../utils/viewportMath";
 
 // Constants
 const MIN_ZOOM = 1.0;
@@ -67,30 +68,15 @@ export default function EcosystemViewer({ introComplete = true, ecosystemData = 
   const clampTransform = useCallback((x, y, scale) => {
     const vp = viewportRef.current;
     if (!vp) return { x, y };
-
-    const vpW = vp.clientWidth;
-    const vpH = vp.clientHeight;
-    const wW = worldSizeRef.current.width * scale;
-    const wH = worldSizeRef.current.height * scale;
-
-    let cx = x;
-    let cy = y;
-
-    if (wW <= vpW) {
-      // Image narrower than viewport → center it
-      cx = (vpW - wW) / 2;
-    } else {
-      // Image wider → left edge can't go right of 0, right edge can't go left of vpW
-      cx = Math.min(0, Math.max(vpW - wW, x));
-    }
-
-    if (wH <= vpH) {
-      cy = (vpH - wH) / 2;
-    } else {
-      cy = Math.min(0, Math.max(vpH - wH, y));
-    }
-
-    return { x: cx, y: cy };
+    return clampViewportTransform(
+      x,
+      y,
+      scale,
+      vp.clientWidth,
+      vp.clientHeight,
+      worldSizeRef.current.width,
+      worldSizeRef.current.height
+    );
   }, []);
 
   // ── Calculate screen position of card next to a hotspot ──

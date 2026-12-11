@@ -29,7 +29,9 @@ export default function AdminDashboard({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [imageData, setImageData] = useState('');
+  const [imageFile, setImageFile] = useState(null);
   const [imageDims, setImageDims] = useState({ width: 1672, height: 941 });
+  const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -110,6 +112,7 @@ export default function AdminDashboard({
       return;
     }
     setFormError('');
+    setImageFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       const result = reader.result;
@@ -128,7 +131,7 @@ export default function AdminDashboard({
     reader.readAsDataURL(file);
   };
 
-  const handleCreateSubmit = (e) => {
+  const handleCreateSubmit = async (e) => {
     e.preventDefault();
     if (!name.trim()) {
       setFormError('Ecosystem name is required.');
@@ -138,18 +141,28 @@ export default function AdminDashboard({
       setFormError('Please upload an ecosystem base image.');
       return;
     }
-    onCreateEcosystem({
-      name: name.trim(),
-      description: description.trim(),
-      imageUrl: imageData,
-      imageWidth: imageDims.width,
-      imageHeight: imageDims.height,
-    });
-    setShowCreate(false);
-    setName('');
-    setDescription('');
-    setImageData('');
+    setCreating(true);
     setFormError('');
+    try {
+      await onCreateEcosystem({
+        name: name.trim(),
+        description: description.trim(),
+        imageUrl: imageData,
+        imageFile,
+        imageWidth: imageDims.width,
+        imageHeight: imageDims.height,
+      });
+      setShowCreate(false);
+      setName('');
+      setDescription('');
+      setImageData('');
+      setImageFile(null);
+      setFormError('');
+    } catch (err) {
+      setFormError(err?.message || 'Failed to create ecosystem.');
+    } finally {
+      setCreating(false);
+    }
   };
 
   const firstEcoId = store.ecosystems[0]?.id;
@@ -476,8 +489,13 @@ export default function AdminDashboard({
               >
                 Cancel
               </Button>
-              <Button type="submit" form="create-eco-form" variant="primary">
-                Create & Open Mapper
+              <Button
+                type="submit"
+                form="create-eco-form"
+                variant="primary"
+                disabled={creating}
+              >
+                {creating ? 'Creating...' : 'Create & Open Mapper'}
               </Button>
             </>
           }

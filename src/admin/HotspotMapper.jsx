@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import {
   ArrowLeft,
   Eye,
@@ -11,6 +11,7 @@ import {
   Trash2,
   ZoomOut,
   ZoomIn,
+  RotateCcw,
   Maximize2,
   Minimize2,
   Search,
@@ -22,6 +23,16 @@ import {
 import ComponentEditor from './ComponentEditor';
 import CsvImportModal from './CsvImportModal';
 import { Button, Card, Badge, Breadcrumb } from './ui';
+import {
+  computeContainSize,
+  clampViewportTransform,
+  zoomAtPoint,
+  clientToNormalizedImageCoords,
+} from '../utils/viewportMath';
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 4;
+const ZOOM_STEP = 0.25;
 
 export default function HotspotMapper({
   ecosystem,
@@ -35,6 +46,7 @@ export default function HotspotMapper({
   onAddHotspotAt,
   onPlaceUnmapped,
   onUpdateComponent,
+  onCommitHotspotPosition,
   onUpdateFeatures,
   onUpdateSpecs,
   onDuplicateComponent,
@@ -52,15 +64,107 @@ export default function HotspotMapper({
   const [placingComponentId, setPlacingComponentId] = useState(null);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
+  const [isPanning, setIsPanning] = useState(false);
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+  const [imgDims, setImgDims] = useState({
+    width: ecosystem.imageWidth || 1672,
+    height: ecosystem.imageHeight || 941,
+  });
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showCsvModal, setShowCsvModal] = useState(false);
   const [checkedIds, setCheckedIds] = useState(() => new Set());
 
+  const viewportRef = useRef(null);
   const stageRef = useRef(null);
   const replaceImageRef = useRef(null);
   const dragStateRef = useRef(null);
+  const touchPinchRef = useRef(null);
+  const transformRef = useRef(transform);
+  useEffect(() => {
+    transformRef.current = transform;
+  }, [transform]);
+
+  const stageSize = useMemo(
+    () =>
+      computeContainSize(
+        viewportSize.width,
+        viewportSize.height,
+        imgDims.width,
+        imgDims.height
+      ),
+    [viewportSize.width, viewportSize.height, imgDims.width, imgDims.height]
+  );
+
+  const resetView = useCallback(() => {
+    const vpW = viewportSize.width;
+    const vpH = viewportSize.height;
+    const s = computeContainSize(vpW, vpH, imgDims.width, imgDims.height);
+    setTransform({
+      x: (vpW - s.width) / 2,
+      y: (vpH - s.height) / 2,
+      scale: 1,
+    });
+  }, [viewportSize.width, viewportSize.height, imgDims.width, imgDims.height]);
+
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const updateSize = () => {
+      const vpW = vp.clientWidth;
+      const vpH = vp.clientHeight;
+      setViewportSize({ width: vpW, height: vpH });
+      setTransform((prev) => {
+        const s = computeContainSize(vpW, vpH, imgDims.width, imgDims.height);
+        const clamped = clampViewportTransform(
+          prev.x,
+          prev.y,
+          prev.scale,
+          vpW,
+          vpH,
+          s.width,
+          s.height
+        );
+        return { ...prev, x: clamped.x, y: clamped.y };
+      });
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(vp);
+    return () => ro.disconnect();
+  }, [imgDims.width, imgDims.height, activeTab, isFullscreen]);
+
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const handleWheel = (e) => {
+      e.preventDefault();
+      const t = transformRef.current;
+      const delta = e.deltaY > 0 ? -0.12 : 0.12;
+      const nextScale = Math.min(
+        MAX_ZOOM,
+        Math.max(MIN_ZOOM, +(t.scale + delta).toFixed(3))
+      );
+      if (nextScale === t.scale) return;
+      const rect = vp.getBoundingClientRect();
+      const focalX = e.clientX - rect.left;
+      const focalY = e.clientY - rect.top;
+      setTransform(
+        zoomAtPoint(
+          t,
+          nextScale,
+          focalX,
+          focalY,
+          vp.clientWidth,
+          vp.clientHeight,
+          stageSize.width,
+          stageSize.height
+        )
+      );
+    };
+    vp.addEventListener('wheel', handleWheel, { passive: false });
+    return () => vp.removeEventListener('wheel', handleWheel);
+  }, [stageSize.width, stageSize.height, activeTab]);
 
   const orderedComponents = useMemo(
     () => [...components].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
@@ -98,15 +202,32 @@ export default function HotspotMapper({
     (s) => s.componentId === selectedId
   );
 
-  const getNormalizedCoords = (clientX, clientY) => {
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect || rect.width === 0 || rect.height === 0) return null;
-    const x = ((clientX - rect.left) / rect.width) * 100;
-    const y = ((clientY - rect.top) / rect.height) * 100;
-    return {
-      x: Math.round(Math.max(0, Math.min(100, x)) * 100) / 100,
-      y: Math.round(Math.max(0, Math.min(100, y)) * 100) / 100,
-    };
+  const getNormalizedCoords = (clientX, clientY) =>
+    clientToNormalizedImageCoords(
+      clientX,
+      clientY,
+      stageRef.current?.getBoundingClientRect()
+    );
+
+  const handleZoomBy = (delta) => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const nextScale = Math.min(
+      MAX_ZOOM,
+      Math.max(MIN_ZOOM, +(transform.scale + delta).toFixed(2))
+    );
+    setTransform(
+      zoomAtPoint(
+        transform,
+        nextScale,
+        vp.clientWidth / 2,
+        vp.clientHeight / 2,
+        vp.clientWidth,
+        vp.clientHeight,
+        stageSize.width,
+        stageSize.height
+      )
+    );
   };
 
   const handleViewportPointerDown = (e) => {
@@ -125,19 +246,23 @@ export default function HotspotMapper({
     if (toolMode === 'add') {
       const coords = getNormalizedCoords(e.clientX, e.clientY);
       if (coords) {
-        const newId = onAddHotspotAt(coords.x, coords.y);
-        if (newId) setSelectedId(newId);
+        Promise.resolve(onAddHotspotAt(coords.x, coords.y)).then((newId) => {
+          if (newId) setSelectedId(newId);
+        });
         setToolMode('select');
       }
       return;
     }
 
+    if (transform.scale <= 1) return;
+
+    setIsPanning(true);
     dragStateRef.current = {
       type: 'pan',
       startX: e.clientX,
       startY: e.clientY,
-      origPanX: pan.x,
-      origPanY: pan.y,
+      origPanX: transform.x,
+      origPanY: transform.y,
     };
   };
 
@@ -154,20 +279,91 @@ export default function HotspotMapper({
     const drag = dragStateRef.current;
     if (!drag) return;
     if (drag.type === 'pan') {
-      setPan({
-        x: drag.origPanX + (e.clientX - drag.startX),
-        y: drag.origPanY + (e.clientY - drag.startY),
-      });
+      const vp = viewportRef.current;
+      if (!vp) return;
+      const rawX = drag.origPanX + (e.clientX - drag.startX);
+      const rawY = drag.origPanY + (e.clientY - drag.startY);
+      const clamped = clampViewportTransform(
+        rawX,
+        rawY,
+        transformRef.current.scale,
+        vp.clientWidth,
+        vp.clientHeight,
+        stageSize.width,
+        stageSize.height
+      );
+      setTransform((prev) => ({ ...prev, x: clamped.x, y: clamped.y }));
     } else if (drag.type === 'marker') {
       const coords = getNormalizedCoords(e.clientX, e.clientY);
       if (coords) {
-        onUpdateComponent(drag.compId, { x: coords.x, y: coords.y, mapped: true });
+        drag.lastCoords = coords;
+        onUpdateComponent(
+          drag.compId,
+          { x: coords.x, y: coords.y, mapped: true },
+          { localOnly: true }
+        );
       }
     }
   };
 
   const handleViewportPointerUp = () => {
+    const drag = dragStateRef.current;
+    if (drag?.type === 'pan') setIsPanning(false);
+    if (drag?.type === 'marker' && drag.lastCoords && onCommitHotspotPosition) {
+      onCommitHotspotPosition(
+        drag.compId,
+        drag.lastCoords.x,
+        drag.lastCoords.y
+      );
+    }
     dragStateRef.current = null;
+  };
+
+  const handleTouchStart = (e) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      touchPinchRef.current = {
+        dist: Math.hypot(dx, dy),
+        scale: transformRef.current.scale,
+      };
+    }
+  };
+
+  const handleTouchMove = (e) => {
+    if (e.touches.length === 2 && touchPinchRef.current) {
+      const vp = viewportRef.current;
+      if (!vp) return;
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const nextScale = Math.min(
+        MAX_ZOOM,
+        Math.max(
+          MIN_ZOOM,
+          +(touchPinchRef.current.scale * (dist / touchPinchRef.current.dist)).toFixed(3)
+        )
+      );
+      const rect = vp.getBoundingClientRect();
+      const focalX = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
+      const focalY = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
+      setTransform(
+        zoomAtPoint(
+          transformRef.current,
+          nextScale,
+          focalX,
+          focalY,
+          vp.clientWidth,
+          vp.clientHeight,
+          stageSize.width,
+          stageSize.height
+        )
+      );
+    }
+  };
+
+  const handleTouchEnd = () => {
+    touchPinchRef.current = null;
   };
 
   const handleReplaceImage = (e) => {
@@ -180,6 +376,7 @@ export default function HotspotMapper({
         img.onload = () => {
           onUpdateEcosystem({
             imageUrl: reader.result,
+            imageFile: file,
             imageWidth: img.naturalWidth || ecosystem.imageWidth,
             imageHeight: img.naturalHeight || ecosystem.imageHeight,
           });
@@ -353,30 +550,6 @@ export default function HotspotMapper({
                   <Trash2 size={15} />
                 </button>
                 <span className="studio-tool-divider" />
-                <span className="studio-zoom-label">
-                  {Math.round(zoom * 100)}%
-                </span>
-                <button
-                  type="button"
-                  className="studio-tool-btn"
-                  onClick={() =>
-                    setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))
-                  }
-                  title="Zoom out"
-                >
-                  <ZoomOut size={15} />
-                </button>
-                <button
-                  type="button"
-                  className="studio-tool-btn"
-                  onClick={() =>
-                    setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))
-                  }
-                  title="Zoom in"
-                >
-                  <ZoomIn size={15} />
-                </button>
-                <span className="studio-tool-divider" />
                 <button
                   type="button"
                   className="studio-tool-btn"
@@ -391,20 +564,69 @@ export default function HotspotMapper({
                 </button>
               </div>
 
+              <div className="studio-map-hint">
+                Scroll to zoom · Drag to pan
+              </div>
+
+              <div className="studio-map-zoom-bar">
+                <button
+                  type="button"
+                  className="studio-tool-btn"
+                  disabled={transform.scale <= MIN_ZOOM}
+                  onClick={() => handleZoomBy(-ZOOM_STEP)}
+                  title="Zoom out"
+                >
+                  <ZoomOut size={15} />
+                </button>
+                <span className="studio-zoom-label">
+                  {Math.round(transform.scale * 100)}%
+                </span>
+                <button
+                  type="button"
+                  className="studio-tool-btn"
+                  disabled={transform.scale >= MAX_ZOOM}
+                  onClick={() => handleZoomBy(ZOOM_STEP)}
+                  title="Zoom in"
+                >
+                  <ZoomIn size={15} />
+                </button>
+                <span className="studio-tool-divider" />
+                <button
+                  type="button"
+                  className="studio-tool-btn"
+                  onClick={resetView}
+                  title="Reset zoom & view"
+                >
+                  <RotateCcw size={14} />
+                </button>
+              </div>
+
               <div
+                ref={viewportRef}
                 className={`studio-map-viewport ${
-                  toolMode === 'add' || placingComponentId ? 'add-mode' : ''
+                  toolMode === 'add' || placingComponentId
+                    ? 'add-mode'
+                    : isPanning
+                      ? 'panning'
+                      : transform.scale > 1
+                        ? 'can-pan'
+                        : ''
                 }`}
                 onPointerDown={handleViewportPointerDown}
                 onPointerMove={handleViewportPointerMove}
                 onPointerUp={handleViewportPointerUp}
                 onPointerLeave={handleViewportPointerUp}
+                onTouchStart={handleTouchStart}
+                onTouchMove={handleTouchMove}
+                onTouchEnd={handleTouchEnd}
               >
                 <div
                   ref={stageRef}
                   className="studio-map-stage"
                   style={{
-                    transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                    width: `${stageSize.width}px`,
+                    height: `${stageSize.height}px`,
+                    transform: `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.scale})`,
                   }}
                 >
                   <img
@@ -412,12 +634,22 @@ export default function HotspotMapper({
                     alt={ecosystem.name}
                     className="studio-map-img"
                     draggable={false}
+                    onLoad={(e) => {
+                      const img = e.currentTarget;
+                      if (img.naturalWidth && img.naturalHeight) {
+                        setImgDims({
+                          width: img.naturalWidth,
+                          height: img.naturalHeight,
+                        });
+                      }
+                    }}
                   />
                   {orderedComponents.map((comp, idx) => {
                     if (!comp.mapped || comp.x === null || comp.y === null) {
                       return null;
                     }
                     const num = String(idx + 1).padStart(2, '0');
+                    const invScale = 1 / Math.sqrt(transform.scale);
                     return (
                       <button
                         key={comp.id}
@@ -425,7 +657,11 @@ export default function HotspotMapper({
                         className={`studio-marker ${
                           selectedId === comp.id ? 'selected' : ''
                         } ${comp.visible === false ? 'hidden-comp' : ''}`}
-                        style={{ left: `${comp.x}%`, top: `${comp.y}%` }}
+                        style={{
+                          left: `${comp.x}%`,
+                          top: `${comp.y}%`,
+                          transform: `translate(-50%, -50%) scale(${invScale})`,
+                        }}
                         onPointerDown={(e) => handleMarkerPointerDown(e, comp.id)}
                         title={comp.title}
                       >
@@ -472,8 +708,8 @@ export default function HotspotMapper({
                   <Button
                     variant="primary"
                     size="sm"
-                    onClick={() => {
-                      const newId = onAddHotspotAt(50, 50);
+                    onClick={async () => {
+                      const newId = await onAddHotspotAt(50, 50);
                       if (newId) setSelectedId(newId);
                     }}
                   >

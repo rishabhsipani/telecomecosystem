@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   LayoutDashboard,
   Layers,
@@ -25,25 +25,115 @@ import CsvImportPage from './CsvImportPage';
 import MediaLibraryPage from './MediaLibraryPage';
 import SettingsPage from './SettingsPage';
 import { loadSettings, saveSettings } from './settingsStore';
-import { api, isBackendEnabled, setAccessToken } from './apiClient';
+import {
+  api,
+  isBackendEnabled,
+  getAccessToken,
+  setAccessToken,
+} from './apiClient';
 import HotspotMapper from './HotspotMapper';
 import EcosystemViewer from '../components/EcosystemViewer';
 import '../styles/admin.css';
 
 const ADMIN_AUTH_KEY = 'ecosystem_studio_auth_v1';
 
+function mapBackendToStore(ecosystemsRes, componentsRes, mediaRes) {
+  const ecosystems = (ecosystemsRes?.ecosystems || []).map((e) => ({
+    id: e.id,
+    name: e.name,
+    description: e.description || e.short_description || '',
+    imageUrl: e.image_url || '',
+    imageWidth: e.image_width || 1672,
+    imageHeight: e.image_height || 941,
+    status: e.status || 'draft',
+    createdAt: e.created_at,
+    updatedAt: e.updated_at,
+  }));
+
+  const components = [];
+  const features = [];
+  const specifications = [];
+
+  (componentsRes?.components || []).forEach((c) => {
+    const hsList = c.hotspots || [];
+    const primaryHs = hsList[0] || null;
+    const ecoId = primaryHs?.ecosystem_id || ecosystems[0]?.id || '';
+    components.push({
+      id: c.id,
+      ecosystemId: ecoId,
+      linkedEcosystemIds: hsList.map((h) => h.ecosystem_id),
+      title: c.title,
+      category: c.category || 'General',
+      shortDescription: c.short_description || '',
+      detailedDescription: c.detailed_description || '',
+      imageUrl: c.image_url || '',
+      x: primaryHs?.x !== null && primaryHs?.x !== undefined ? Number(primaryHs.x) : null,
+      y: primaryHs?.y !== null && primaryHs?.y !== undefined ? Number(primaryHs.y) : null,
+      mapped: Boolean(primaryHs?.mapped),
+      order: primaryHs?.display_order || 1,
+      visible: c.status !== 'draft',
+      applications: c.applications || [],
+      connectedSystems: c.connected_systems || [],
+      externalLinks: c.external_links || [],
+      updatedAt: c.updated_at,
+    });
+
+    (c.component_features || []).forEach((f) => {
+      features.push({
+        id: f.id,
+        componentId: c.id,
+        text: f.title || '',
+        order: f.display_order || 1,
+      });
+    });
+
+    (c.component_specifications || []).forEach((s) => {
+      specifications.push({
+        id: s.id,
+        componentId: c.id,
+        key: s.spec_key || '',
+        value: s.spec_value || '',
+        order: s.display_order || 1,
+      });
+    });
+  });
+
+  const media = (mediaRes?.media || []).map((m) => ({
+    id: m.id,
+    name: m.name,
+    url: m.url,
+    type: m.media_type || 'image',
+    format: m.format || 'JPG',
+    size: m.size_bytes || 0,
+    ecosystemId: m.ecosystem_id || '',
+    componentId: m.component_id || '',
+    createdAt: m.created_at,
+  }));
+
+  return { ecosystems, components, features, specifications, media };
+}
+
 export default function AdminApp({ onExitAdmin }) {
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
     try {
+      if (isBackendEnabled() && !getAccessToken()) return false;
       return sessionStorage.getItem(ADMIN_AUTH_KEY) === 'true';
     } catch {
       return false;
     }
   });
-  const [loginUser, setLoginUser] = useState('rishabh');
-  const [loginPass, setLoginPass] = useState('123456789');
+  const [loginUser, setLoginUser] = useState(
+    isBackendEnabled() ? '' : 'rishabh'
+  );
+  const [loginPass, setLoginPass] = useState(
+    isBackendEnabled() ? '' : '123456789'
+  );
   const [loginError, setLoginError] = useState('');
-  const [store, setStore] = useState(() => loadStore());
+  const [store, setStore] = useState(() =>
+    isBackendEnabled()
+      ? { ecosystems: [], components: [], features: [], specifications: [], media: [] }
+      : loadStore()
+  );
   const [settings, setSettings] = useState(() => loadSettings());
   const [view, setView] = useState(
     () => settings.general?.defaultLandingPage || 'dashboard'
@@ -59,6 +149,31 @@ export default function AdminApp({ onExitAdmin }) {
       setToast((prev) => (prev && prev.id === id ? null : prev));
     }, 3200);
   }, []);
+
+  const syncFromBackend = useCallback(async () => {
+    if (!isBackendEnabled() || !getAccessToken()) return;
+    try {
+      const [ecosRes, compsRes, mediaRes] = await Promise.all([
+        api.listEcosystems(),
+        api.listComponents(),
+        api.listMedia(),
+      ]);
+      const mapped = mapBackendToStore(ecosRes, compsRes, mediaRes);
+      setStore(mapped);
+    } catch (err) {
+      if (String(err.message || '').includes('401')) {
+        setAccessToken('');
+        setIsAuthenticated(false);
+      }
+      showToast(err.message || 'Failed to load data from Supabase.', 'error');
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    if (isAuthenticated && isBackendEnabled()) {
+      syncFromBackend();
+    }
+  }, [isAuthenticated, syncFromBackend]);
 
   const commitStore = useCallback(
     (updater, successMessage) => {
@@ -86,13 +201,42 @@ export default function AdminApp({ onExitAdmin }) {
   };
 
   // Ecosystem CRUD
-  const handleCreateEcosystem = ({
+  const handleCreateEcosystem = async ({
     name,
     description,
     imageUrl,
+    imageFile,
     imageWidth,
     imageHeight,
   }) => {
+    if (isBackendEnabled()) {
+      let uploadedUrl = imageUrl;
+      if (imageFile) {
+        const mediaRes = await api.uploadMedia(imageFile);
+        if (!mediaRes?.media?.url) {
+          throw new Error('Failed to upload ecosystem image to Supabase Storage.');
+        }
+        uploadedUrl = mediaRes.media.url;
+      }
+      const res = await api.createEcosystem({
+        name,
+        description,
+        image_url: uploadedUrl,
+        thumbnail_url: uploadedUrl,
+        image_width: imageWidth || 1672,
+        image_height: imageHeight || 941,
+        status: settings.general?.defaultStatus || 'draft',
+      });
+      if (!res?.ecosystem?.id) {
+        throw new Error('Failed to save ecosystem to Supabase.');
+      }
+      await syncFromBackend();
+      setActiveEcosystemId(res.ecosystem.id);
+      setView('editor');
+      showToast(`Created "${res.ecosystem.name}" in Supabase`, 'success');
+      return;
+    }
+
     const now = new Date().toISOString();
     const newEco = {
       id: uid('eco'),
@@ -101,6 +245,7 @@ export default function AdminApp({ onExitAdmin }) {
       imageUrl,
       imageWidth: imageWidth || 1672,
       imageHeight: imageHeight || 941,
+      status: settings.general?.defaultStatus || 'draft',
       createdAt: now,
       updatedAt: now,
     };
@@ -115,7 +260,38 @@ export default function AdminApp({ onExitAdmin }) {
     setView('editor');
   };
 
-  const handleUpdateEcosystem = (ecosystemId, patch) => {
+  const handleUpdateEcosystem = async (ecosystemId, patch) => {
+    if (isBackendEnabled()) {
+      try {
+        let nextImageUrl = patch.imageUrl;
+        if (patch.imageFile) {
+          const mediaRes = await api.uploadMedia(patch.imageFile, {
+            ecosystemId,
+          });
+          if (mediaRes?.media?.url) {
+            nextImageUrl = mediaRes.media.url;
+          }
+        }
+        const dbPatch = {};
+        if (patch.name !== undefined) dbPatch.name = patch.name;
+        if (patch.description !== undefined) dbPatch.description = patch.description;
+        if (nextImageUrl !== undefined) {
+          dbPatch.image_url = nextImageUrl;
+          dbPatch.thumbnail_url = nextImageUrl;
+        }
+        if (patch.imageWidth !== undefined) dbPatch.image_width = patch.imageWidth;
+        if (patch.imageHeight !== undefined) dbPatch.image_height = patch.imageHeight;
+        if (Object.keys(dbPatch).length > 0) {
+          await api.updateEcosystem(ecosystemId, dbPatch);
+        }
+        await syncFromBackend();
+        showToast('Ecosystem updated in Supabase', 'success');
+      } catch (err) {
+        showToast(err.message || 'Failed to update ecosystem.', 'error');
+      }
+      return;
+    }
+
     commitStore(
       (prev) => ({
         ...prev,
@@ -136,7 +312,23 @@ export default function AdminApp({ onExitAdmin }) {
       title: 'Delete Ecosystem',
       message: `Are you sure you want to delete "${target.name}" and all of its components? This action cannot be undone.`,
       confirmLabel: 'Delete Ecosystem',
-      onConfirm: () => {
+      onConfirm: async () => {
+        if (isBackendEnabled()) {
+          try {
+            await api.deleteEcosystem(ecosystemId);
+            await syncFromBackend();
+            showToast(`Deleted "${target.name}"`, 'success');
+          } catch (err) {
+            showToast(err.message || 'Failed to delete ecosystem.', 'error');
+          }
+          if (activeEcosystemId === ecosystemId) {
+            setActiveEcosystemId(null);
+            setView('dashboard');
+          }
+          setConfirmState(null);
+          return;
+        }
+
         commitStore((prev) => {
           const removedCompIds = new Set(
             prev.components
@@ -167,10 +359,30 @@ export default function AdminApp({ onExitAdmin }) {
   };
 
   // Component CRUD
-  const handleAddHotspotAt = (ecosystemId, x, y) => {
+  const handleAddHotspotAt = async (ecosystemId, x, y) => {
     const existingCount = store.components.filter(
       (c) => c.ecosystemId === ecosystemId
     ).length;
+
+    if (isBackendEnabled()) {
+      try {
+        const res = await api.createComponent({
+          title: `New Component ${existingCount + 1}`,
+          category: 'General',
+          status: 'published',
+          ecosystem_id: ecosystemId,
+          x,
+          y,
+        });
+        await syncFromBackend();
+        showToast('Hotspot saved to Supabase', 'success');
+        return res?.component?.id || null;
+      } catch (err) {
+        showToast(err.message || 'Failed to add hotspot.', 'error');
+        return null;
+      }
+    }
+
     const newComp = {
       id: uid('comp'),
       ecosystemId,
@@ -199,9 +411,44 @@ export default function AdminApp({ onExitAdmin }) {
     return newComp.id;
   };
 
-  const handlePlaceUnmapped = (componentId, x, y) => {
+  const handleCommitHotspotPosition = async (componentId, x, y) => {
+    if (!isBackendEnabled()) return;
     const comp = store.components.find((c) => c.id === componentId);
     if (!comp) return;
+    try {
+      await api.upsertHotspot({
+        ecosystem_id: comp.ecosystemId,
+        component_id: componentId,
+        x,
+        y,
+        visible: comp.visible !== false,
+        display_order: comp.order || 1,
+      });
+    } catch (err) {
+      showToast(err.message || 'Failed to save hotspot position.', 'error');
+    }
+  };
+
+  const handlePlaceUnmapped = async (componentId, x, y) => {
+    const comp = store.components.find((c) => c.id === componentId);
+    if (!comp) return;
+    if (isBackendEnabled()) {
+      try {
+        await api.upsertHotspot({
+          ecosystem_id: comp.ecosystemId,
+          component_id: componentId,
+          x,
+          y,
+          visible: comp.visible !== false,
+          display_order: comp.order || 1,
+        });
+        await syncFromBackend();
+        showToast(`Placed "${comp.title}" on map`, 'success');
+      } catch (err) {
+        showToast(err.message || 'Failed to place hotspot.', 'error');
+      }
+      return;
+    }
     commitStore(
       (prev) => ({
         ...prev,
@@ -214,22 +461,96 @@ export default function AdminApp({ onExitAdmin }) {
     );
   };
 
-  const handleUpdateComponent = (componentId, patch) => {
+  const handleUpdateComponent = async (componentId, patch, options = {}) => {
     const comp = store.components.find((c) => c.id === componentId);
     if (!comp) return;
-    commitStore((prev) => ({
+
+    if (isBackendEnabled() && !options.localOnly) {
+      try {
+        let nextImageUrl = patch.imageUrl;
+        if (patch.imageFile) {
+          const mediaRes = await api.uploadMedia(patch.imageFile, {
+            ecosystemId: comp.ecosystemId,
+            componentId,
+          });
+          if (mediaRes?.media?.url) {
+            nextImageUrl = mediaRes.media.url;
+          }
+        }
+        const dbPatch = {};
+        if (patch.title !== undefined) dbPatch.title = patch.title;
+        if (patch.category !== undefined) dbPatch.category = patch.category;
+        if (patch.shortDescription !== undefined) {
+          dbPatch.short_description = patch.shortDescription;
+        }
+        if (patch.detailedDescription !== undefined) {
+          dbPatch.detailed_description = patch.detailedDescription;
+        }
+        if (nextImageUrl !== undefined) dbPatch.image_url = nextImageUrl;
+        if (patch.visible !== undefined) {
+          dbPatch.status = patch.visible ? 'published' : 'draft';
+        }
+        if (patch.applications !== undefined) {
+          dbPatch.applications = patch.applications;
+        }
+        if (patch.connectedSystems !== undefined) {
+          dbPatch.connected_systems = patch.connectedSystems;
+        }
+
+        if (Object.keys(dbPatch).length > 0) {
+          await api.updateComponent(componentId, dbPatch);
+        }
+        if (patch.visible !== undefined || patch.order !== undefined) {
+          await api.upsertHotspot({
+            ecosystem_id: comp.ecosystemId,
+            component_id: componentId,
+            x: comp.x,
+            y: comp.y,
+            visible: patch.visible !== undefined ? patch.visible : comp.visible !== false,
+            display_order: patch.order !== undefined ? patch.order : comp.order || 1,
+          });
+        }
+        setStore((prev) => ({
+          ...prev,
+          components: prev.components.map((c) =>
+            c.id === componentId
+              ? {
+                  ...c,
+                  ...patch,
+                  imageUrl: nextImageUrl !== undefined ? nextImageUrl : c.imageUrl,
+                }
+              : c
+          ),
+        }));
+      } catch (err) {
+        showToast(err.message || 'Failed to update component.', 'error');
+      }
+      return;
+    }
+
+    setStore((prev) => ({
       ...prev,
       ecosystems: touchEcosystem(prev.ecosystems, comp.ecosystemId),
       components: prev.components.map((c) =>
         c.id === componentId ? { ...c, ...patch } : c
       ),
     }));
+    if (!isBackendEnabled()) {
+      commitStore((prev) => prev);
+    }
   };
 
-  const handleUpdateFeatures = (componentId, nextFeatures) => {
+  const handleUpdateFeatures = async (componentId, nextFeatures) => {
     const comp = store.components.find((c) => c.id === componentId);
     if (!comp) return;
-    commitStore((prev) => ({
+    if (isBackendEnabled()) {
+      try {
+        await api.updateComponent(componentId, { features: nextFeatures });
+      } catch (err) {
+        showToast(err.message || 'Failed to save features.', 'error');
+      }
+    }
+    setStore((prev) => ({
       ...prev,
       ecosystems: touchEcosystem(prev.ecosystems, comp.ecosystemId),
       features: [
@@ -237,12 +558,20 @@ export default function AdminApp({ onExitAdmin }) {
         ...nextFeatures,
       ],
     }));
+    if (!isBackendEnabled()) commitStore((prev) => prev);
   };
 
-  const handleUpdateSpecs = (componentId, nextSpecs) => {
+  const handleUpdateSpecs = async (componentId, nextSpecs) => {
     const comp = store.components.find((c) => c.id === componentId);
     if (!comp) return;
-    commitStore((prev) => ({
+    if (isBackendEnabled()) {
+      try {
+        await api.updateComponent(componentId, { specifications: nextSpecs });
+      } catch (err) {
+        showToast(err.message || 'Failed to save specifications.', 'error');
+      }
+    }
+    setStore((prev) => ({
       ...prev,
       ecosystems: touchEcosystem(prev.ecosystems, comp.ecosystemId),
       specifications: [
@@ -250,11 +579,34 @@ export default function AdminApp({ onExitAdmin }) {
         ...nextSpecs,
       ],
     }));
+    if (!isBackendEnabled()) commitStore((prev) => prev);
   };
 
-  const handleDuplicateComponent = (componentId) => {
+  const handleDuplicateComponent = async (componentId) => {
     const comp = store.components.find((c) => c.id === componentId);
     if (!comp) return;
+    if (isBackendEnabled()) {
+      try {
+        const res = await api.createComponent({
+          title: `${comp.title} (Copy)`,
+          category: comp.category,
+          short_description: comp.shortDescription,
+          detailed_description: comp.detailedDescription,
+          image_url: comp.imageUrl,
+          status: comp.visible !== false ? 'published' : 'draft',
+          ecosystem_id: comp.ecosystemId,
+          x: comp.mapped ? Math.min(96, comp.x + 2.5) : null,
+          y: comp.mapped ? Math.min(96, comp.y + 2.5) : null,
+        });
+        await syncFromBackend();
+        showToast(`Duplicated "${comp.title}"`, 'success');
+        return res?.component?.id || null;
+      } catch (err) {
+        showToast(err.message || 'Failed to duplicate component.', 'error');
+        return null;
+      }
+    }
+
     const newId = uid('comp');
     const existingCount = store.components.filter(
       (c) => c.ecosystemId === comp.ecosystemId
@@ -294,7 +646,18 @@ export default function AdminApp({ onExitAdmin }) {
       title: 'Delete Component',
       message: `Delete "${comp.title}"? Its features and specifications will also be removed.`,
       confirmLabel: 'Delete',
-      onConfirm: () => {
+      onConfirm: async () => {
+        if (isBackendEnabled()) {
+          try {
+            await api.deleteComponent(componentId);
+            await syncFromBackend();
+            showToast(`Deleted "${comp.title}"`, 'success');
+          } catch (err) {
+            showToast(err.message || 'Failed to delete component.', 'error');
+          }
+          setConfirmState(null);
+          return;
+        }
         commitStore(
           (prev) => ({
             ...prev,
@@ -799,21 +1162,35 @@ export default function AdminApp({ onExitAdmin }) {
     });
   };
 
-  const handleSaveDraft = () => {
+  const handleSaveDraft = async () => {
     if (!activeEcosystem) return;
-    handleUpdateEcosystem(activeEcosystem.id, { status: 'draft' });
     if (isBackendEnabled()) {
-      api.draftEcosystem(activeEcosystem.id).catch(() => {});
+      try {
+        await api.draftEcosystem(activeEcosystem.id);
+        await syncFromBackend();
+        showToast('Saved as draft in Supabase', 'success');
+      } catch (err) {
+        showToast(err.message || 'Failed to save draft.', 'error');
+      }
+      return;
     }
+    handleUpdateEcosystem(activeEcosystem.id, { status: 'draft' });
     showToast('Saved as draft', 'success');
   };
 
-  const handlePublishChanges = () => {
+  const handlePublishChanges = async () => {
     if (!activeEcosystem) return;
-    handleUpdateEcosystem(activeEcosystem.id, { status: 'published' });
     if (isBackendEnabled()) {
-      api.publishEcosystem(activeEcosystem.id).catch(() => {});
+      try {
+        await api.publishEcosystem(activeEcosystem.id);
+        await syncFromBackend();
+        showToast('Published changes to Supabase', 'success');
+      } catch (err) {
+        showToast(err.message || 'Failed to publish ecosystem.', 'error');
+      }
+      return;
     }
+    handleUpdateEcosystem(activeEcosystem.id, { status: 'published' });
     showToast('Published changes', 'success');
   };
 
@@ -1049,6 +1426,7 @@ export default function AdminApp({ onExitAdmin }) {
             }
             onPlaceUnmapped={handlePlaceUnmapped}
             onUpdateComponent={handleUpdateComponent}
+            onCommitHotspotPosition={handleCommitHotspotPosition}
             onUpdateFeatures={handleUpdateFeatures}
             onUpdateSpecs={handleUpdateSpecs}
             onDuplicateComponent={handleDuplicateComponent}

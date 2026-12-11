@@ -60,7 +60,7 @@ export default function ComponentEditor({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        onChange({ imageUrl: reader.result });
+        onChange({ imageUrl: reader.result, imageFile: file });
       }
     };
     reader.readAsDataURL(file);
