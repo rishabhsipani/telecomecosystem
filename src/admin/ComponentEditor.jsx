@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -14,13 +14,15 @@ import {
 import { uid } from './ecosystemStore';
 import { Button, Accordion } from './ui';
 
-export default function ComponentEditor({
+const AUTOSAVE_DELAY_MS = 650;
+
+const ComponentEditorForm = React.memo(function ComponentEditorForm({
   component,
   componentIndex,
   totalComponents,
   features,
   specifications,
-  categories = [],
+  categories,
   onChange,
   onChangeFeatures,
   onChangeSpecs,
@@ -35,22 +37,101 @@ export default function ComponentEditor({
   const [openFeatures, setOpenFeatures] = useState(true);
   const [openSpecs, setOpenSpecs] = useState(false);
   const [openApps, setOpenApps] = useState(false);
+  const [saveState, setSaveState] = useState('saved'); // 'saved' | 'saving'
 
-  if (!component) {
-    return (
-      <aside className="studio-inspector">
-        <div className="studio-inspector-empty">
-          <p style={{ fontWeight: 600, color: '#0f172a', marginBottom: 6 }}>
-            No Component Selected
-          </p>
-          <p style={{ margin: 0 }}>
-            Click a numbered hotspot on the map or select a row in the
-            Components table to edit its details.
-          </p>
-        </div>
-      </aside>
-    );
-  }
+  // Local controlled state for instant zero-lag typing
+  const [title, setTitle] = useState(component.title || '');
+  const [category, setCategory] = useState(component.category || '');
+  const [shortDescription, setShortDescription] = useState(
+    component.shortDescription || ''
+  );
+  const [detailedDescription, setDetailedDescription] = useState(
+    component.detailedDescription || ''
+  );
+  const [appsText, setAppsText] = useState(
+    (component.applications || []).join(', ')
+  );
+  const [connectedText, setConnectedText] = useState(
+    (component.connectedSystems || []).join(', ')
+  );
+  const [localFeatures, setLocalFeatures] = useState(features);
+  const [localSpecs, setLocalSpecs] = useState(specifications);
+
+  // Refs for debounced flush & unmount flush without stale closures
+  const pendingCompPatchRef = useRef(null);
+  const pendingFeaturesRef = useRef(null);
+  const pendingSpecsRef = useRef(null);
+  const timerRef = useRef(null);
+  const callbacksRef = useRef({ onChange, onChangeFeatures, onChangeSpecs });
+  useEffect(() => {
+    callbacksRef.current = { onChange, onChangeFeatures, onChangeSpecs };
+  }, [onChange, onChangeFeatures, onChangeSpecs]);
+
+  const flushPending = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const compPatch = pendingCompPatchRef.current;
+    const feats = pendingFeaturesRef.current;
+    const specs = pendingSpecsRef.current;
+
+    pendingCompPatchRef.current = null;
+    pendingFeaturesRef.current = null;
+    pendingSpecsRef.current = null;
+
+    if (compPatch && Object.keys(compPatch).length > 0) {
+      callbacksRef.current.onChange(compPatch);
+    }
+    if (feats !== null) {
+      callbacksRef.current.onChangeFeatures(feats);
+    }
+    if (specs !== null) {
+      callbacksRef.current.onChangeSpecs(specs);
+    }
+    setSaveState('saved');
+  }, []);
+
+  // Flush any unsaved edits when switching components or unmounting
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (
+        pendingCompPatchRef.current &&
+        Object.keys(pendingCompPatchRef.current).length > 0
+      ) {
+        callbacksRef.current.onChange(pendingCompPatchRef.current);
+        pendingCompPatchRef.current = null;
+      }
+      if (pendingFeaturesRef.current !== null) {
+        callbacksRef.current.onChangeFeatures(pendingFeaturesRef.current);
+        pendingFeaturesRef.current = null;
+      }
+      if (pendingSpecsRef.current !== null) {
+        callbacksRef.current.onChangeSpecs(pendingSpecsRef.current);
+        pendingSpecsRef.current = null;
+      }
+    };
+  }, []);
+
+  const scheduleFlush = useCallback(() => {
+    setSaveState('saving');
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      flushPending();
+    }, AUTOSAVE_DELAY_MS);
+  }, [flushPending]);
+
+  const queueCompPatch = (patch) => {
+    pendingCompPatchRef.current = {
+      ...(pendingCompPatchRef.current || {}),
+      ...patch,
+    };
+    scheduleFlush();
+  };
 
   const numLabel = String((componentIndex ?? 0) + 1).padStart(2, '0');
 
@@ -67,37 +148,54 @@ export default function ComponentEditor({
   };
 
   const addFeature = () => {
-    onChangeFeatures([
-      ...features,
+    const next = [
+      ...localFeatures,
       { id: uid('feat'), componentId: component.id, text: '' },
-    ]);
+    ];
+    setLocalFeatures(next);
+    pendingFeaturesRef.current = next;
+    scheduleFlush();
   };
+
   const updateFeature = (id, text) => {
-    onChangeFeatures(
-      features.map((f) => (f.id === id ? { ...f, text } : f))
-    );
+    const next = localFeatures.map((f) => (f.id === id ? { ...f, text } : f));
+    setLocalFeatures(next);
+    pendingFeaturesRef.current = next;
+    scheduleFlush();
   };
+
   const removeFeature = (id) => {
-    onChangeFeatures(features.filter((f) => f.id !== id));
+    const next = localFeatures.filter((f) => f.id !== id);
+    setLocalFeatures(next);
+    pendingFeaturesRef.current = next;
+    scheduleFlush();
   };
 
   const addSpec = () => {
-    onChangeSpecs([
-      ...specifications,
+    const next = [
+      ...localSpecs,
       { id: uid('spec'), componentId: component.id, key: '', value: '' },
-    ]);
-  };
-  const updateSpec = (id, field, val) => {
-    onChangeSpecs(
-      specifications.map((s) => (s.id === id ? { ...s, [field]: val } : s))
-    );
-  };
-  const removeSpec = (id) => {
-    onChangeSpecs(specifications.filter((s) => s.id !== id));
+    ];
+    setLocalSpecs(next);
+    pendingSpecsRef.current = next;
+    scheduleFlush();
   };
 
-  const appsText = (component.applications || []).join(', ');
-  const connectedText = (component.connectedSystems || []).join(', ');
+  const updateSpec = (id, field, val) => {
+    const next = localSpecs.map((s) =>
+      s.id === id ? { ...s, [field]: val } : s
+    );
+    setLocalSpecs(next);
+    pendingSpecsRef.current = next;
+    scheduleFlush();
+  };
+
+  const removeSpec = (id) => {
+    const next = localSpecs.filter((s) => s.id !== id);
+    setLocalSpecs(next);
+    pendingSpecsRef.current = next;
+    scheduleFlush();
+  };
 
   return (
     <aside className="studio-inspector">
@@ -106,19 +204,34 @@ export default function ComponentEditor({
           <Button
             variant="ghost"
             size="icon"
-            onClick={onCloseSelection}
+            onClick={() => {
+              flushPending();
+              onCloseSelection();
+            }}
             title="Deselect component"
           >
             <ArrowLeft size={16} />
           </Button>
           <h3 className="studio-inspector-title">Component {numLabel}</h3>
+          <span
+            style={{
+              fontSize: 11,
+              color: saveState === 'saving' ? '#d97706' : '#64748b',
+              fontWeight: 500,
+            }}
+          >
+            {saveState === 'saving' ? 'Saving...' : 'Saved'}
+          </span>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <Button
             variant="ghost"
             size="icon"
-            onClick={onPrevComponent}
+            onClick={() => {
+              flushPending();
+              onPrevComponent();
+            }}
             disabled={totalComponents <= 1}
             title="Previous component"
           >
@@ -127,7 +240,10 @@ export default function ComponentEditor({
           <Button
             variant="ghost"
             size="icon"
-            onClick={onNextComponent}
+            onClick={() => {
+              flushPending();
+              onNextComponent();
+            }}
             disabled={totalComponents <= 1}
             title="Next component"
           >
@@ -136,7 +252,10 @@ export default function ComponentEditor({
           <Button
             variant="ghost"
             size="icon"
-            onClick={onDuplicate}
+            onClick={() => {
+              flushPending();
+              onDuplicate();
+            }}
             title="Duplicate component"
           >
             <Copy size={15} />
@@ -156,7 +275,7 @@ export default function ComponentEditor({
       <div className="studio-inspector-body">
         <div className="studio-image-preview-box">
           {component.imageUrl ? (
-            <img src={component.imageUrl} alt={component.title} />
+            <img src={component.imageUrl} alt={title} />
           ) : (
             <span style={{ fontSize: 12, color: '#64748b' }}>
               No component image
@@ -196,8 +315,13 @@ export default function ComponentEditor({
           <input
             type="text"
             className="admin-input"
-            value={component.title || ''}
-            onChange={(e) => onChange({ title: e.target.value })}
+            value={title}
+            onChange={(e) => {
+              const v = e.target.value;
+              setTitle(v);
+              queueCompPatch({ title: v });
+            }}
+            onBlur={flushPending}
           />
         </div>
 
@@ -207,8 +331,13 @@ export default function ComponentEditor({
             type="text"
             list="studio-category-list"
             className="admin-input"
-            value={component.category || ''}
-            onChange={(e) => onChange({ category: e.target.value })}
+            value={category}
+            onChange={(e) => {
+              const v = e.target.value;
+              setCategory(v);
+              queueCompPatch({ category: v });
+            }}
+            onBlur={flushPending}
           />
           <datalist id="studio-category-list">
             {categories.map((cat) => (
@@ -221,18 +350,23 @@ export default function ComponentEditor({
           <label className="admin-label">Short Description *</label>
           <textarea
             className="admin-textarea"
-            value={component.shortDescription || ''}
-            onChange={(e) => onChange({ shortDescription: e.target.value })}
+            value={shortDescription}
+            onChange={(e) => {
+              const v = e.target.value;
+              setShortDescription(v);
+              queueCompPatch({ shortDescription: v });
+            }}
+            onBlur={flushPending}
           />
         </div>
 
         <Accordion
           title="Key Features"
-          count={features.length}
+          count={localFeatures.length}
           open={openFeatures}
           onToggle={() => setOpenFeatures((v) => !v)}
         >
-          {features.map((feat) => (
+          {localFeatures.map((feat) => (
             <div key={feat.id} className="admin-list-row">
               <GripVertical
                 size={15}
@@ -244,6 +378,7 @@ export default function ComponentEditor({
                 value={feat.text}
                 placeholder="Feature description..."
                 onChange={(e) => updateFeature(feat.id, e.target.value)}
+                onBlur={flushPending}
               />
               <Button
                 variant="ghost"
@@ -269,11 +404,11 @@ export default function ComponentEditor({
 
         <Accordion
           title="Technical Specifications"
-          count={specifications.length}
+          count={localSpecs.length}
           open={openSpecs}
           onToggle={() => setOpenSpecs((v) => !v)}
         >
-          {specifications.map((spec) => (
+          {localSpecs.map((spec) => (
             <div key={spec.id} className="admin-kv-row">
               <input
                 type="text"
@@ -281,6 +416,7 @@ export default function ComponentEditor({
                 placeholder="Key"
                 value={spec.key}
                 onChange={(e) => updateSpec(spec.id, 'key', e.target.value)}
+                onBlur={flushPending}
               />
               <input
                 type="text"
@@ -288,6 +424,7 @@ export default function ComponentEditor({
                 placeholder="Value"
                 value={spec.value}
                 onChange={(e) => updateSpec(spec.id, 'value', e.target.value)}
+                onBlur={flushPending}
               />
               <Button
                 variant="ghost"
@@ -324,14 +461,17 @@ export default function ComponentEditor({
               type="text"
               className="admin-input"
               value={appsText}
-              onChange={(e) =>
-                onChange({
-                  applications: e.target.value
+              onChange={(e) => {
+                const v = e.target.value;
+                setAppsText(v);
+                queueCompPatch({
+                  applications: v
                     .split(',')
                     .map((s) => s.trim())
                     .filter(Boolean),
-                })
-              }
+                });
+              }}
+              onBlur={flushPending}
             />
           </div>
           <div className="admin-field">
@@ -342,24 +482,30 @@ export default function ComponentEditor({
               type="text"
               className="admin-input"
               value={connectedText}
-              onChange={(e) =>
-                onChange({
-                  connectedSystems: e.target.value
+              onChange={(e) => {
+                const v = e.target.value;
+                setConnectedText(v);
+                queueCompPatch({
+                  connectedSystems: v
                     .split(',')
                     .map((s) => s.trim())
                     .filter(Boolean),
-                })
-              }
+                });
+              }}
+              onBlur={flushPending}
             />
           </div>
           <div className="admin-field">
             <label className="admin-label">Detailed Description</label>
             <textarea
               className="admin-textarea"
-              value={component.detailedDescription || ''}
-              onChange={(e) =>
-                onChange({ detailedDescription: e.target.value })
-              }
+              value={detailedDescription}
+              onChange={(e) => {
+                const v = e.target.value;
+                setDetailedDescription(v);
+                queueCompPatch({ detailedDescription: v });
+              }}
+              onBlur={flushPending}
             />
           </div>
           <div className="admin-row-2">
@@ -400,7 +546,12 @@ export default function ComponentEditor({
           <Button
             variant="primary"
             style={{ width: '100%' }}
-            onClick={() => onConfirmHotspot && onConfirmHotspot(component)}
+            onClick={() => {
+              flushPending();
+              if (onConfirmHotspot) {
+                onConfirmHotspot({ ...component, title });
+              }
+            }}
           >
             <Check size={16} />
             <span>Add Hotspot</span>
@@ -409,4 +560,27 @@ export default function ComponentEditor({
       </div>
     </aside>
   );
-}
+});
+
+const ComponentEditor = React.memo(function ComponentEditor(props) {
+  const { component } = props;
+  if (!component) {
+    return (
+      <aside className="studio-inspector">
+        <div className="studio-inspector-empty">
+          <p style={{ fontWeight: 600, color: '#0f172a', marginBottom: 6 }}>
+            No Component Selected
+          </p>
+          <p style={{ margin: 0 }}>
+            Click a numbered hotspot on the map or select a row in the
+            Components table to edit its details.
+          </p>
+        </div>
+      </aside>
+    );
+  }
+
+  return <ComponentEditorForm key={component.id} {...props} />;
+});
+
+export default ComponentEditor;

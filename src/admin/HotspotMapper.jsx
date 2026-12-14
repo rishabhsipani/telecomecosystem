@@ -34,7 +34,82 @@ const MIN_ZOOM = 1;
 const MAX_ZOOM = 4;
 const ZOOM_STEP = 0.25;
 
-export default function HotspotMapper({
+const EcosystemDetailsForm = React.memo(function EcosystemDetailsForm({
+  ecosystem,
+  replaceImageRef,
+  handleReplaceImage,
+  onUpdateEcosystem,
+}) {
+  const [ecoName, setEcoName] = useState(ecosystem.name || '');
+  const [ecoDesc, setEcoDesc] = useState(ecosystem.description || '');
+
+  const commitDetails = () => {
+    const patch = {};
+    if (ecoName !== ecosystem.name) patch.name = ecoName;
+    if (ecoDesc !== (ecosystem.description || '')) patch.description = ecoDesc;
+    if (Object.keys(patch).length > 0) {
+      onUpdateEcosystem(patch);
+    }
+  };
+
+  return (
+    <Card style={{ maxWidth: 680, padding: 24 }}>
+      <h2 className="overview-card-title" style={{ marginBottom: 16 }}>
+        Ecosystem Details
+      </h2>
+      <div className="admin-field">
+        <label className="admin-label">Ecosystem Name</label>
+        <input
+          type="text"
+          className="admin-input"
+          value={ecoName}
+          onChange={(e) => setEcoName(e.target.value)}
+          onBlur={commitDetails}
+        />
+      </div>
+      <div className="admin-field">
+        <label className="admin-label">Description</label>
+        <textarea
+          className="admin-textarea"
+          value={ecoDesc}
+          onChange={(e) => setEcoDesc(e.target.value)}
+          onBlur={commitDetails}
+        />
+      </div>
+      <div className="admin-field">
+        <label className="admin-label">
+          Base Ecosystem Image (replacing keeps all hotspots)
+        </label>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <Button
+            variant="secondary"
+            onClick={() => replaceImageRef.current?.click()}
+          >
+            <Upload size={15} />
+            <span>Replace Base Image</span>
+          </Button>
+          <span style={{ fontSize: 12, color: '#64748b' }}>
+            {ecosystem.imageWidth} x {ecosystem.imageHeight}px
+          </span>
+        </div>
+        <input
+          ref={replaceImageRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          style={{ display: 'none' }}
+          onChange={handleReplaceImage}
+        />
+      </div>
+      <div style={{ marginTop: 16 }}>
+        <Button variant="primary" onClick={commitDetails}>
+          Save Details
+        </Button>
+      </div>
+    </Card>
+  );
+});
+
+const HotspotMapper = React.memo(function HotspotMapper({
   ecosystem,
   components,
   features,
@@ -195,12 +270,53 @@ export default function HotspotMapper({
   const selectedIndex = orderedComponents.findIndex((c) => c.id === selectedId);
   const selectedComponent =
     selectedIndex >= 0 ? orderedComponents[selectedIndex] : null;
-  const selectedFeatures = features.filter(
-    (f) => f.componentId === selectedId
+  const selectedFeatures = useMemo(
+    () => features.filter((f) => f.componentId === selectedId),
+    [features, selectedId]
   );
-  const selectedSpecs = specifications.filter(
-    (s) => s.componentId === selectedId
+  const selectedSpecs = useMemo(
+    () => specifications.filter((s) => s.componentId === selectedId),
+    [specifications, selectedId]
   );
+
+  const handleEditorChange = useCallback(
+    (patch) => {
+      if (selectedId) onUpdateComponent(selectedId, patch);
+    },
+    [selectedId, onUpdateComponent]
+  );
+  const handleEditorFeatures = useCallback(
+    (next) => {
+      if (selectedId) onUpdateFeatures(selectedId, next);
+    },
+    [selectedId, onUpdateFeatures]
+  );
+  const handleEditorSpecs = useCallback(
+    (next) => {
+      if (selectedId) onUpdateSpecs(selectedId, next);
+    },
+    [selectedId, onUpdateSpecs]
+  );
+  const handlePrevComp = useCallback(() => {
+    if (orderedComponents.length === 0) return;
+    const prevIdx =
+      (selectedIndex - 1 + orderedComponents.length) % orderedComponents.length;
+    setSelectedId(orderedComponents[prevIdx].id);
+  }, [orderedComponents, selectedIndex]);
+  const handleNextComp = useCallback(() => {
+    if (orderedComponents.length === 0) return;
+    const nextIdx = (selectedIndex + 1) % orderedComponents.length;
+    setSelectedId(orderedComponents[nextIdx].id);
+  }, [orderedComponents, selectedIndex]);
+  const handleDupComp = useCallback(async () => {
+    if (!selectedId) return;
+    const dupId = await onDuplicateComponent(selectedId);
+    if (dupId) setSelectedId(dupId);
+  }, [selectedId, onDuplicateComponent]);
+  const handleDelComp = useCallback(() => {
+    if (selectedId) onDeleteComponent(selectedId);
+  }, [selectedId, onDeleteComponent]);
+  const handleCloseComp = useCallback(() => setSelectedId(null), []);
 
   const getNormalizedCoords = (clientX, clientY) =>
     clientToNormalizedImageCoords(
@@ -861,90 +977,27 @@ export default function HotspotMapper({
             features={selectedFeatures}
             specifications={selectedSpecs}
             categories={categories}
-            onChange={(patch) =>
-              selectedComponent && onUpdateComponent(selectedComponent.id, patch)
-            }
-            onChangeFeatures={(next) =>
-              selectedComponent && onUpdateFeatures(selectedComponent.id, next)
-            }
-            onChangeSpecs={(next) =>
-              selectedComponent && onUpdateSpecs(selectedComponent.id, next)
-            }
-            onPrevComponent={() => {
-              if (orderedComponents.length === 0) return;
-              const prevIdx =
-                (selectedIndex - 1 + orderedComponents.length) %
-                orderedComponents.length;
-              setSelectedId(orderedComponents[prevIdx].id);
-            }}
-            onNextComponent={() => {
-              if (orderedComponents.length === 0) return;
-              const nextIdx = (selectedIndex + 1) % orderedComponents.length;
-              setSelectedId(orderedComponents[nextIdx].id);
-            }}
-            onDuplicate={() => {
-              if (!selectedComponent) return;
-              const dupId = onDuplicateComponent(selectedComponent.id);
-              if (dupId) setSelectedId(dupId);
-            }}
-            onDelete={() =>
-              selectedComponent && onDeleteComponent(selectedComponent.id)
-            }
-            onCloseSelection={() => setSelectedId(null)}
+            onChange={handleEditorChange}
+            onChangeFeatures={handleEditorFeatures}
+            onChangeSpecs={handleEditorSpecs}
+            onPrevComponent={handlePrevComp}
+            onNextComponent={handleNextComp}
+            onDuplicate={handleDupComp}
+            onDelete={handleDelComp}
+            onCloseSelection={handleCloseComp}
             onConfirmHotspot={onConfirmHotspot}
           />
         </div>
       )}
 
       {activeTab === 'details' && (
-        <Card style={{ maxWidth: 680, padding: 24 }}>
-          <h2 className="overview-card-title" style={{ marginBottom: 16 }}>
-            Ecosystem Details
-          </h2>
-          <div className="admin-field">
-            <label className="admin-label">Ecosystem Name</label>
-            <input
-              type="text"
-              className="admin-input"
-              value={ecosystem.name}
-              onChange={(e) => onUpdateEcosystem({ name: e.target.value })}
-            />
-          </div>
-          <div className="admin-field">
-            <label className="admin-label">Description</label>
-            <textarea
-              className="admin-textarea"
-              value={ecosystem.description || ''}
-              onChange={(e) =>
-                onUpdateEcosystem({ description: e.target.value })
-              }
-            />
-          </div>
-          <div className="admin-field">
-            <label className="admin-label">
-              Base Ecosystem Image (replacing keeps all hotspots)
-            </label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <Button
-                variant="secondary"
-                onClick={() => replaceImageRef.current?.click()}
-              >
-                <Upload size={15} />
-                <span>Replace Base Image</span>
-              </Button>
-              <span style={{ fontSize: 12, color: '#64748b' }}>
-                {ecosystem.imageWidth} x {ecosystem.imageHeight}px
-              </span>
-            </div>
-            <input
-              ref={replaceImageRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              style={{ display: 'none' }}
-              onChange={handleReplaceImage}
-            />
-          </div>
-        </Card>
+        <EcosystemDetailsForm
+          key={ecosystem.id}
+          ecosystem={ecosystem}
+          replaceImageRef={replaceImageRef}
+          handleReplaceImage={handleReplaceImage}
+          onUpdateEcosystem={onUpdateEcosystem}
+        />
       )}
 
       {activeTab === 'settings' && (
@@ -977,4 +1030,6 @@ export default function HotspotMapper({
       )}
     </div>
   );
-}
+});
+
+export default HotspotMapper;
