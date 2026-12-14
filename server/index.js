@@ -40,6 +40,7 @@ export function createApp(overrides = {}) {
         if (!origin) return callback(null, true);
         if (
           configuredOrigins.includes(origin) ||
+          origin === 'https://rishabhsipani.github.io' ||
           /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
         ) {
           return callback(null, true);

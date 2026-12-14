@@ -5,7 +5,10 @@ import RadialColourReveal from "./components/RadialColourReveal";
 import CustomCursor from "./components/CustomCursor";
 import AdminApp from "./admin/AdminApp";
 import { loadStore, buildViewerData } from "./admin/ecosystemStore";
-import { api, isBackendEnabled } from "./admin/apiClient";
+import {
+  fetchPublicEcosystemData,
+  isPublicSupabaseEnabled,
+} from "./admin/apiClient";
 import "./styles/ecosystem.css";
 import "./styles/cloud-intro.css";
 
@@ -32,7 +35,7 @@ function getSharedEcosystemId() {
 
 function SharedEcosystemView({ ecosystemId, onAdminLogin }) {
   const [state, setState] = useState(() => {
-    if (!isBackendEnabled()) {
+    if (!isPublicSupabaseEnabled()) {
       const store = loadStore();
       const data = buildViewerData(store, ecosystemId);
       return data
@@ -43,10 +46,9 @@ function SharedEcosystemView({ ecosystemId, onAdminLogin }) {
   });
 
   useEffect(() => {
-    if (!isBackendEnabled()) return;
+    if (!isPublicSupabaseEnabled()) return;
     let cancelled = false;
-    api
-      .getPublicEcosystem(ecosystemId)
+    fetchPublicEcosystemData(ecosystemId)
       .then((res) => {
         if (cancelled) return;
         if (res?.viewerData) {

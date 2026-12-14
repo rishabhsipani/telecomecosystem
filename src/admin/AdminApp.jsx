@@ -30,6 +30,7 @@ import {
   isBackendEnabled,
   getAccessToken,
   setAccessToken,
+  buildPublicShareUrl,
 } from './apiClient';
 import HotspotMapper from './HotspotMapper';
 import EcosystemViewer from '../components/EcosystemViewer';
@@ -896,12 +897,10 @@ export default function AdminApp({ onExitAdmin }) {
     null;
 
   const handleShareLink = (ecosystemId) => {
-    const url = `${window.location.origin}${window.location.pathname}?ecosystem=${encodeURIComponent(
-      ecosystemId
-    )}`;
+    const url = buildPublicShareUrl(ecosystemId);
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(url).then(
-        () => showToast('Shareable link copied to clipboard', 'success'),
+        () => showToast(`Share link copied: ${url}`, 'success'),
         () => showToast(`Share link: ${url}`, 'success')
       );
     } else {
